@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_DATABASE_URL, loadSettings } from "./settings.js";
+
+describe("loadSettings", () => {
+  it("applies defaults when only the API key is set", () => {
+    const settings = loadSettings({ AI_API_KEY: "test-key" });
+    expect(settings.PORT).toBe(3000);
+    expect(settings.DATABASE_URL).toBe(DEFAULT_DATABASE_URL);
+    expect(settings.AI_MODEL_ANSWER).toBe("claude-sonnet-5-5");
+    expect(settings.AI_MODEL_DO).toBe("claude-opus-5-5");
+    expect(settings.AI_MODEL_SUMMARY).toBe("claude-haiku-5-5");
+    expect(settings.AI_PRICES).toEqual({});
+    expect(settings.DEFAULT_SPEND_CAP_CENTS).toBe(500);
+  });
+
+  it("treats empty values from .env as not set", () => {
+    const settings = loadSettings({
+      AI_API_KEY: "test-key",
+      AI_BASE_URL: "",
+      RECALL_API_KEY: "",
+      DATABASE_URL: "",
+    });
+    expect(settings.AI_BASE_URL).toBeUndefined();
+    expect(settings.RECALL_API_KEY).toBeUndefined();
+    expect(settings.DATABASE_URL).toBe(DEFAULT_DATABASE_URL);
+  });
+
+  it("parses numbers and AI_PRICES JSON", () => {
+    const settings = loadSettings({
+      AI_API_KEY: "test-key",
+      PORT: "4000",
+      AI_BASE_URL: "https://api.deepseek.com/anthropic",
+      AI_PRICES: '{"m":{"input":1,"cached_input":0.1,"output":2}}',
+    });
+    expect(settings.PORT).toBe(4000);
+    expect(settings.AI_BASE_URL).toBe("https://api.deepseek.com/anthropic");
+    expect(settings.AI_PRICES.m?.output).toBe(2);
+  });
+
+  it("rejects a missing API key and bad values, naming the variables", () => {
+    expect(() => loadSettings({})).toThrow(/AI_API_KEY/);
+    expect(() => loadSettings({ AI_API_KEY: "k", AI_BASE_URL: "not a url" })).toThrow(
+      /AI_BASE_URL/,
+    );
+    expect(() => loadSettings({ AI_API_KEY: "k", AI_PRICES: "{oops" })).toThrow(/AI_PRICES/);
+  });
+
+  it("never includes secret values in the error message", () => {
+    const secret = "sk-super-secret-value";
+    try {
+      loadSettings({ AI_API_KEY: secret, PORT: "not-a-number" });
+      expect.unreachable();
+    } catch (error) {
+      expect(String(error)).toMatch(/PORT/);
+      expect(String(error)).not.toContain(secret);
+    }
+  });
+});
