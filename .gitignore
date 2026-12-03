@@ -19,3 +19,6 @@ recordings/
 # whose parent folder is ignored.
 fixtures/*
 !fixtures/sample/
+
+# The Mac capture helper's build output (pnpm capture:build).
+capture/mac/.build/

@@ -58,7 +58,7 @@ describe("ingest", () => {
         endSec: 3.25,
       },
     ]);
-    expect(events).toEqual([{ type: "utterance", meetingId, utterance: rows[0] }]);
+    expect(events).toEqual([{ type: "utterance", meetingId, utterance: rows[0], line: line() }]);
   });
 
   it("stores a repeated sourceKey once per meeting, but again in another meeting", async () => {

@@ -40,7 +40,8 @@ export function sendTimesMs(lines: TranscriptLine[], speed: number): number[] {
 }
 
 export type ReplayOptions = {
-  ingest: Ingest;
+  // Only the ingest function is needed, so the CLI can pass one that posts to the server.
+  ingest: Pick<Ingest, "ingest">;
   meetingId: string;
   /** 1 = real speed, 4 = four times faster, 0 = no waiting at all. */
   speed: number;

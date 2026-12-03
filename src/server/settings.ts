@@ -2,6 +2,7 @@ import { z } from "zod";
 
 // The SQLite database file, in the app's data folder. Created on first start.
 export const DEFAULT_DATABASE_PATH = "data/meeting-highlighter.sqlite";
+export const DEFAULT_MAC_CAPTURE_BIN = "capture/mac/.build/release/mh-capture";
 
 // In .env, "KEY=" gives an empty string. Treat that the same as "not set".
 const optionalString = z
@@ -42,6 +43,15 @@ const settingsSchema = z.object({
   // Every live meeting's transcript lines are also written to
   // <RECORDINGS_DIR>/<meeting id>.jsonl, so it can be replayed later.
   RECORDINGS_DIR: optionalString.transform((v) => v ?? "recordings"),
+  // Where the panel is opened, for the links the server prints and returns.
+  // Default: Vite's dev server in development, this server in production.
+  PANEL_URL: optionalString.pipe(z.url().optional()),
+
+  // The Mac capture helper (build it with `pnpm capture:build`).
+  MAC_CAPTURE_BIN: optionalString.transform((v) => v ?? DEFAULT_MAC_CAPTURE_BIN),
+  // Extra arguments for the helper, separated by spaces. For testing without
+  // permissions, e.g. "--system-file /path/to/others.aiff --mic-file /path/to/me.aiff".
+  MAC_CAPTURE_ARGS: optionalString.transform((v) => (v ? v.split(/\s+/) : [])),
 
   // AI provider. Empty AI_BASE_URL means the Anthropic API.
   AI_BASE_URL: optionalString.pipe(z.url().optional()),
@@ -57,6 +67,14 @@ const settingsSchema = z.object({
 
 // z.infer derives the TypeScript type from the schema, so the two never drift.
 export type Settings = z.infer<typeof settingsSchema>;
+
+/** The panel's address: PANEL_URL, or the default for development or production. */
+export function panelUrl(settings: Settings): string {
+  if (settings.PANEL_URL) return settings.PANEL_URL.replace(/\/$/, "");
+  return settings.NODE_ENV === "production"
+    ? `http://localhost:${settings.PORT}`
+    : "http://localhost:5173";
+}
 
 /**
  * Validate environment variables and return typed settings.

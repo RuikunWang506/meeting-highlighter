@@ -1,29 +1,21 @@
-import { useEffect, useState } from "react";
-import type { HealthResponse } from "../shared/types.js";
+import { Home } from "./Home.js";
+import { MeetingPage } from "./MeetingPage.js";
 
-// M0 shell: shows that the panel loads and can reach the server through the
-// Vite proxy. The live transcript arrives in M2.
+// Two pages, chosen from the address, so no router library is needed:
+//   /            start a meeting
+//   /m/:id?t=…   a meeting's live panel (t is the meeting's secret token)
 export function App() {
-  const [health, setHealth] = useState<HealthResponse | "unreachable" | null>(null);
-
-  useEffect(() => {
-    fetch("/health")
-      .then((response) => response.json() as Promise<HealthResponse>)
-      .then(setHealth)
-      .catch(() => setHealth("unreachable"));
-  }, []);
-
-  let status = "checking…";
-  if (health === "unreachable") status = "server unreachable";
-  else if (health) status = health.ok ? "server ok, database up" : "server ok, database down";
-
-  return (
-    <main className="mx-auto max-w-2xl p-6 font-sans text-slate-900">
-      <h1 className="text-2xl font-semibold">Meeting Highlighter</h1>
-      <p className="mt-2 text-slate-600">The live transcript will appear here.</p>
-      <p className="mt-6 text-sm">
-        Status: <span data-testid="health">{status}</span>
-      </p>
-    </main>
-  );
+  const match = window.location.pathname.match(/^\/m\/([^/]+)\/?$/);
+  const token = new URLSearchParams(window.location.search).get("t");
+  if (match?.[1]) {
+    if (!token) {
+      return (
+        <main className="mx-auto max-w-2xl p-6 text-slate-700">
+          This link is missing its token (the <code>?t=…</code> part). Ask for the full link.
+        </main>
+      );
+    }
+    return <MeetingPage meetingId={decodeURIComponent(match[1])} token={token} />;
+  }
+  return <Home />;
 }

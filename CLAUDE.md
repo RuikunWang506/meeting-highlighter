@@ -61,7 +61,7 @@ user accounts, actions on outside systems.
 | Panel | **React + Vite + Tailwind** | |
 | Validation | **zod** | Settings, transcript lines from any source, API inputs, WebSocket messages. |
 | AI | `@anthropic-ai/sdk` with streaming and prompt caching, provider configurable (see below) | |
-| Mac capture | Swift CLI helper, macOS 26+: **ScreenCaptureKit** for system audio, **AVAudioEngine** for the mic, Apple's on-device **SpeechAnalyzer / SpeechTranscriber** for transcription | On-device, free, no model download, low latency. System audio and mic are separate streams, so we get "Others" and "Me" as speakers for free. |
+| Mac capture | Swift CLI helper, macOS 26+: a **Core Audio process tap** for system audio, **AVAudioEngine** for the mic, Apple's on-device **SpeechAnalyzer / SpeechTranscriber** for transcription | On-device, free, no model download, low latency. System audio and mic are separate streams, so we get "Others" and "Me" as speakers for free. The tap (changed from ScreenCaptureKit on 3 Dec 2026) needs only System Audio Recording permission, not screen recording, and has no video stream. |
 | Sharing the panel | A tunnel (ngrok is installed) started from the app when the user clicks Share | Other participants need no install. |
 | Tests / lint | **Vitest**, **Biome**; `swift test` for the helper | |
 | Packaging (later) | Decide in M5: Tauri or Electron shell around server + panel + helper, signed and notarized | Not needed to prove the product. |
@@ -99,12 +99,18 @@ type TranscriptLine = {
   `--no-mic`, `--no-system`.
 - First, look for maintained open-source macOS system-audio capture code under MIT or Apache-2.0 (for example the
   capture parts of Meetily) and reuse it where it saves real work. Note what was reused and its licence in
-  `capture/mac/README.md`. Otherwise write the small ScreenCaptureKit + AVAudioEngine code directly.
+  `capture/mac/README.md`. Otherwise write the small Core Audio tap + AVAudioEngine code directly.
 - Two pipelines: system audio → transcriber → speaker "Others"; mic → transcriber → speaker "Me".
-- Permissions: Screen & System Audio Recording (for system audio), Microphone, and Speech Recognition if the API
-  asks. On a missing permission, print a clear JSON error line naming the permission and where to grant it, then
-  exit with a non-zero code. The server shows that message in the panel.
-- Check the current Apple documentation for SpeechAnalyzer and ScreenCaptureKit audio before writing code. Don't
+- System audio: a global Core Audio process tap (`CATapDescription`, excluding the helper itself) inside a private
+  aggregate device. `NSAudioCaptureUsageDescription` is in an Info.plist embedded in the binary.
+- Permissions: System Audio Recording (for system audio; listed under Privacy & Security > Screen & System Audio
+  Recording), Microphone, and Speech Recognition if the API asks. They are granted to the app that started the
+  server (e.g. Terminal), not to the helper. On a missing permission, print a clear JSON error line naming the
+  permission and where to grant it, then exit with a non-zero code. The server shows that message in the panel.
+  macOS has no public API to check System Audio Recording ahead of time and a denied tap records only exact
+  silence, so the helper also asks TCC's private preflight call (if present) and warns when it has heard only
+  exact silence for 10 s.
+- Check the current Apple documentation for SpeechAnalyzer and Core Audio taps before writing code. Don't
   rely on memory for these APIs.
 - Echo: when the user isn't on headphones, the mic also hears the speakers. Detect near-duplicate lines from both
   streams within a couple of seconds and keep the system-audio one. Recommend headphones in the panel.
@@ -162,10 +168,11 @@ Times are seconds since the meeting started.
 
 ## WebSocket (`/m/:id/ws?t=<panel_token>`, message types in `src/shared`)
 
-- Server to panel: `utterance`, `utterance_partial`, `flag_created`, `flag_status`, `answer_token`, `presence`,
-  `capture_status`, `error`
+- Server to panel: `snapshot` (everything on connect), `utterance`, `utterance_partial`, `utterance_dropped`
+  (echo), `meeting` (status changes), `flag_created`, `flag_status`, `answer_token`, `presence`, `capture_status`,
+  `error`
 - Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name },
-  `presence` { display_name, selecting }
+  `presence` { display_name, selecting }, `latency_sample` (owner's panel only, per-word latency)
 
 Only the meeting owner on localhost may start or stop capture, share or end the meeting. People using the share
 link can view and flag only.
@@ -223,5 +230,11 @@ Only flagged parts go to Claude, never the whole transcript on every line.
 - Keep each milestone small, with tests. End each milestone with a short note in `docs/progress.md`: what works, how
   to try it, what's next.
 - Commit at the end of each milestone, staging files by name (never `git add -A`).
+- Work through the milestones continuously, without stopping between them. After each milestone: run
+  `pnpm check`, update `docs/progress.md`, commit (staging files by name), and `git push` to `origin` (private).
+- Only stop for things the owner must do personally: the live capture test (permissions and a real call), a real
+  Claude API call (the API key has no credit yet: use a fake AI client in tests and keep going), or anything
+  public or irreversible (making the repo public, a release, publishing, sending messages). Mark such steps as
+  pending in `docs/progress.md` and continue with the rest.
 - The owner is newer to TypeScript and Swift. Keep code plain and readable, and explain non-obvious patterns in
   short comments.

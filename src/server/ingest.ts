@@ -2,7 +2,7 @@
 //   1. validate the line with zod,
 //   2. write it to recordings/<meeting id>.jsonl (so the meeting can be replayed),
 //   3. store final lines, once each (dedupe on the meeting + sourceKey),
-//   4. tell listeners (M2 sends these to the meeting's panels over WebSocket).
+//   4. tell listeners (src/server/live.ts sends these to the meeting's panels).
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -17,9 +17,10 @@ export type IngestResult =
   | { result: "partial" }
   | { result: "invalid"; reason: string };
 
-/** Sent to listeners. The names match the WebSocket messages planned for M2. */
+/** Sent to listeners (src/server/live.ts passes them on to the meeting's panels). */
 export type IngestEvent =
-  | { type: "utterance"; meetingId: string; utterance: Utterance }
+  // `line` is the line as the source sent it (it may carry wordEndsSec, which isn't stored).
+  | { type: "utterance"; meetingId: string; utterance: Utterance; line: TranscriptLine }
   | { type: "utterance_partial"; meetingId: string; line: TranscriptLine };
 
 export type IngestOptions = {
@@ -103,7 +104,7 @@ export function createIngest(db: Db, options: IngestOptions = {}) {
         .returning();
       if (!utterance) return { result: "duplicate" };
 
-      emit({ type: "utterance", meetingId, utterance });
+      emit({ type: "utterance", meetingId, utterance, line });
       return { result: "stored", utterance };
     },
   };

@@ -1,11 +1,36 @@
+import { dirname, join } from "node:path";
 import { buildApp } from "./app.js";
+import { CaptureController } from "./capture.js";
 import { openDb } from "./db/client.js";
-import { loadDotEnv, loadSettings } from "./settings.js";
+import { createIngest } from "./ingest.js";
+import { LatencyLog } from "./latency.js";
+import { MeetingHub } from "./live.js";
+import { loadDotEnv, loadSettings, panelUrl } from "./settings.js";
 
 loadDotEnv();
 const settings = loadSettings();
 // Creates the SQLite file on first start and applies pending migrations.
-const { client } = await openDb(settings.DATABASE_PATH);
+const { db, client } = await openDb(settings.DATABASE_PATH);
+
+// The pieces of a live meeting: lines come in through ingest, the hub sends
+// them to panels, the capture controller runs the Mac helper.
+const ingest = createIngest(db, { recordingsDir: settings.RECORDINGS_DIR });
+const hub = new MeetingHub();
+hub.listenTo(ingest);
+// Next to the database: data/latency.jsonl
+const latency = new LatencyLog(join(dirname(settings.DATABASE_PATH), "latency.jsonl"));
+
+// The logger is created by Fastify, so the capture controller logs through a
+// function that is connected once the app exists.
+let log: (message: string) => void = console.log;
+const capture = new CaptureController({
+  command: settings.MAC_CAPTURE_BIN,
+  args: settings.MAC_CAPTURE_ARGS,
+  hub,
+  ingest,
+  latency,
+  log: (message) => log(message),
+});
 
 const app = await buildApp({
   checkDb: async () => {
@@ -14,11 +39,22 @@ const app = await buildApp({
   },
   panelDir: settings.NODE_ENV === "production" ? "dist/panel" : undefined,
   logger: { level: settings.NODE_ENV === "production" ? "info" : "debug" },
+  meetings: {
+    db,
+    ingest,
+    hub,
+    capture,
+    latency,
+    panelUrl: panelUrl(settings),
+    defaultSpendCapCents: settings.DEFAULT_SPEND_CAP_CENTS,
+  },
 });
+log = (message) => app.log.info(message);
 
-// Close the server and the database cleanly on Ctrl+C or a stop signal.
+// Stop capture, close the server and the database cleanly on Ctrl+C or a stop signal.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
+    await capture.stopAll();
     await app.close();
     client.close();
     process.exit(0);
@@ -26,3 +62,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 await app.listen({ host: settings.HOST, port: settings.PORT });
+app.log.info(`Panel: ${panelUrl(settings)}`);

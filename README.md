@@ -10,6 +10,8 @@ works with any meeting app. See `CLAUDE.md` for the full plan and
 
 - Node.js 24 or newer (`node --version`)
 - pnpm (`pnpm --version`)
+- For live capture: macOS 26 or newer and Swift 6.2 (Xcode, or the Command Line
+  Tools: `xcode-select --install`)
 
 No Docker or database server: the database is a SQLite file the app creates itself.
 
@@ -35,8 +37,27 @@ This starts two processes:
 - Vite panel on http://localhost:5173 (hot reload). It forwards `/health`,
   `/meetings` and the panel WebSocket to Fastify.
 
-Open http://localhost:5173. It should say "server ok, database up".
+Open http://localhost:5173. It should say "server ok".
 Or check the API directly: `curl localhost:3000/health`.
+
+## Live transcript from your Mac
+
+```sh
+pnpm capture:build   # once, and after changing capture/mac
+pnpm dev
+```
+
+Open http://localhost:5173, click **New meeting**, then **Start capture**. The
+other people in the call (system audio) appear as "Others", you (microphone) as
+"Me". The first time, macOS asks for **System Audio Recording** and
+**Microphone** permission for the app you ran `pnpm dev` from (Terminal, iTerm,
+VS Code…). Details: `capture/mac/README.md`.
+
+Use headphones if you can: without them the mic also hears the other people.
+Most of those echoes are filtered out, but not all.
+
+Latency (speech to text on screen, per word) shows at the bottom of the panel
+and is logged to `data/latency.jsonl`. `pnpm latency` summarizes the last meeting.
 
 ## Replay a transcript
 
@@ -45,8 +66,10 @@ pnpm replay fixtures/sample/standup.jsonl            # real speed (about 28 s)
 pnpm replay fixtures/sample/standup.jsonl --speed 4  # 4x faster; --speed 0 = no waiting
 ```
 
-Each replay creates a new meeting in the database and feeds the lines through
-the same ingest path as live capture. A file has one transcript line per line
+Each replay creates a new meeting and feeds the lines through the same ingest
+path as live capture. If the server is running, the replay goes through it and
+prints a panel link where you can watch the lines arrive (it waits 5 s first;
+`--wait 0` to skip). Otherwise, or with `--offline`, it writes straight to the database. A file has one transcript line per line
 (JSON, see `src/shared/transcript.ts`). Live meetings are saved in that format to
 `recordings/<meeting id>.jsonl`, so any of them can be replayed.
 
@@ -78,11 +101,12 @@ To start over, stop the server and delete the `data/` folder.
 ## Layout
 
 ```
-src/server           Fastify server: settings, routes, ingest, database (db/)
-src/server/sources   Transcript sources: replay now; Mac capture next; recall/ is parked until M5
-src/server/cli       Command-line tools (pnpm replay)
+src/server           Fastify server: settings, meeting routes + WebSocket, ingest, database (db/)
+src/server/sources   Transcript sources: mac (runs mh-capture, echo filter), replay; recall/ is parked until M5
+src/server/cli       Command-line tools (pnpm replay, pnpm latency)
 src/panel            React + Vite + Tailwind web panel
-src/shared           Types used by both (TranscriptLine, statuses)
+src/shared           Types used by both (TranscriptLine, WebSocket messages, latency maths)
+capture/mac          mh-capture, the Swift helper that captures and transcribes on the Mac
 drizzle/             SQL migrations (generated, committed)
 fixtures/sample/     Small synthetic transcript for tests and demos
 docs/                progress.md, recall-notes.md

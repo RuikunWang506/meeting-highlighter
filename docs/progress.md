@@ -93,14 +93,92 @@ pnpm dev   # http://localhost:5173 -> "server ok, database up"
   used. Remove them when you like: `docker rm -f meeting-highlighter-postgres-1` and
   `docker volume rm meeting-highlighter_pgdata`.
 
-## Next: M2
+## M2: Live transcript (done except the live test, 2026-12-03)
 
-Live transcript from the Mac:
+**What works**
 
-1. Before writing Swift, check Apple's current docs for SpeechAnalyzer / SpeechTranscriber and
-   ScreenCaptureKit audio, and look for MIT/Apache-2.0 macOS system-audio capture code to reuse.
-2. `capture/mac` (`mh-capture`): system audio → "Others", mic → "Me", JSON lines on stdout,
-   clear permission errors.
-3. The server spawns it per meeting and pipes its lines into ingest. Echo dedupe between the two streams.
-4. WebSocket and panel: live transcript with partials, speakers and auto-scroll. Connect replays too.
-5. Measure speech-to-panel latency in a real call on the dev Mac.
+- **Mac capture helper `capture/mac` (`mh-capture`)**, Swift, macOS 26:
+  - System audio ("Others") comes from a global **Core Audio process tap** in a private aggregate
+    device. It was switched from ScreenCaptureKit, so screen recording permission isn't needed.
+  - The microphone ("Me") comes from `AVAudioEngine`.
+  - Each stream has its own on-device `SpeechAnalyzer` + `SpeechTranscriber`, giving partial
+    results, final results and per-word times.
+  - JSON events go to stdout and logs to stderr. Exit codes: 2 bad arguments, 3 missing permission, 4 other failure.
+  - A missing permission gives a clear JSON error naming it and where to grant it. If system audio
+    has been exact silence for 10 s, which is what a denied tap delivers, a `warning` says so.
+  - `--system-file` / `--mic-file` play audio files as if they were live, needing no permissions.
+  - 18 Swift tests: `pnpm capture:test`.
+  - Details: `capture/mac/README.md`. No third-party code is copied; the README lists the references
+    (AudioCap, audiotee, OpenOats, HushScribe).
+- **Server**:
+  - Meeting endpoints: `POST /meetings`, `/meetings/:id/capture/start|stop`, `/end`, `/lines` (used by
+    replay) and `GET /meetings/:id/latency`.
+  - The panel WebSocket `/m/:id/ws?t=` sends a snapshot on connect, then lines, partials, capture
+    status and errors.
+  - The server runs the helper for one meeting at a time. Helper times are moved to "seconds since the
+    meeting started", and keys are prefixed per run.
+  - Owner-only actions need a request from this computer that didn't come through a proxy (no
+    `X-Forwarded-For`). Tokens are compared in constant time.
+- **Echo filter** (`src/server/sources/echo.ts`): when the mic line mostly repeats a system-audio line
+  from about the same time, the mic line is dropped (lines under 3 words must match fully) and its
+  partial is removed from the panels.
+- **Panel**:
+  - Home has "New meeting". The meeting page has a live transcript: partials in grey italics replaced
+    by final lines, "Me" and "Others" colours, and times.
+  - Auto-scroll pauses while you scroll up or select text, with a "Jump to latest" button.
+  - There are Start/Stop capture and End meeting buttons, a "Transcribing" indicator, permission errors
+    and warnings with their fix, a headphones tip, and live latency stats.
+- **Latency** is measured per word at three stages: helper, server and the owner's panel.
+  It's logged to `data/latency.jsonl`, shown in the panel and summarized by `pnpm latency`.
+- **Replay connects to the live panel**: with the server running, `pnpm replay` creates the meeting through
+  the API, prints the panel link, posts each line and ends the meeting. Without it (or with `--offline`)
+  it writes to the database directly, as before.
+- `pnpm check` passes: 54 Vitest tests (latency maths, echo filter, the Mac source with a fake helper,
+  meeting routes and WebSocket, panel state, plus the M1 tests).
+
+**Measured so far (file mode: synthetic voices through the real helper, server and panel)**
+
+- My run: per-word latency from speech to the owner's screen was median 753 ms, p90 1135 ms (35 words).
+  The helper stage alone was median 684 ms.
+- Owner's run: all 11 lines had the right speaker, word accuracy was about 97% ("webhooks" → "wet hooks",
+  "spec" → "speck"), and helper → server latency was median 650 ms, p90 944 ms. No errors.
+
+**Pending (owner): the live test in a real call.** It needs the System Audio Recording and Microphone
+permissions for Terminal and a real Zoom/Meet/Teams/Slack call. Steps are in `README.md` ("Live transcript
+from your Mac"); afterwards run `pnpm latency`. To confirm in that test:
+
+- that the permission is given to Terminal when Terminal starts the server, which starts the helper;
+- the exact name of the System Settings section ("System Audio Recording Only");
+- whether the 10 s silence warning fires during a normal call;
+- the echo filter without headphones.
+
+**How to try it**
+
+```sh
+pnpm capture:build && pnpm dev                       # http://localhost:5173 → New meeting → Start capture
+pnpm replay fixtures/sample/standup.jsonl --speed 4  # with pnpm dev running: prints a panel link
+pnpm latency                                         # latency of the last live capture
+```
+
+To test without permissions, set `MAC_CAPTURE_ARGS=--system-file <file> --mic-file <file>` in `.env`.
+
+**Decisions and notes**
+
+- Added WebSocket messages beyond the original list: `snapshot`, `utterance_dropped`, `meeting` and
+  `latency_sample` (now in `CLAUDE.md`). They are defined in `src/shared/messages.ts`.
+- `TranscriptLine` gained an optional `wordEndsSec` (final lines only), used for latency and never stored.
+- Apple's partial results carry no word times, so latency is measured per word: a word counts as shown
+  in the first update that has that many words.
+- A final result isn't guaranteed for every partial. A partial is promoted to final once the analyzer's
+  `resultsFinalizationTime` has passed its end.
+- The System Audio Recording check uses TCC's private `TCCAccessPreflight`, loaded at run time. If it's
+  missing, nothing breaks: macOS asks on the first start. There is no public API for this check.
+- If the output device changes mid-meeting (e.g. headphones plugged in), the tap's aggregate device keeps
+  the old clock device. Stop and start capture if system audio stops.
+- The tunnel caveat for M4: owner checks rely on `X-Forwarded-For`, which ngrok adds. Keep that true.
+
+## Next: M3
+
+Answer flags end to end: last-30-s and line selection, streamed answers through a configurable AI
+client (fake in tests until the API key has credit), first-token latency logging, prompt caching,
+the rate limit and the spend cap.

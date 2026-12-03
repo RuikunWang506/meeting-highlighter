@@ -20,6 +20,9 @@ export const transcriptLineSchema = z
     endSec: z.number().nonnegative(),
     // Partial lines update the live view only and are never stored.
     isFinal: z.boolean(),
+    // Optional, final lines only: when each word (split on spaces) ended, in
+    // seconds since the meeting started. Used only to measure latency; not stored.
+    wordEndsSec: z.array(z.number()).optional(),
   })
   .refine((line) => line.endSec >= line.startSec, {
     message: "endSec must not be before startSec",
