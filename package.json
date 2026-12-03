@@ -1,8 +1,10 @@
 {
   "name": "meeting-highlighter",
+  "productName": "Meeting Highlighter",
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "main": "dist/desktop/main.mjs",
   "engines": {
     "node": ">=24"
   },
@@ -18,6 +20,10 @@
     "latency": "tsx src/server/cli/latency.ts",
     "capture:build": "swift build -c release --package-path capture/mac",
     "capture:test": "capture/mac/test.sh",
+    "desktop:setup": "node node_modules/electron/install.js",
+    "desktop:bundle": "esbuild src/desktop/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/desktop/main.mjs --log-level=warning",
+    "desktop": "pnpm desktop:setup && pnpm build && pnpm desktop:bundle && electron .",
+    "desktop:package": "pnpm desktop:setup && pnpm capture:build && pnpm build && pnpm desktop:bundle && electron-builder --mac dir --arm64",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
@@ -43,6 +49,9 @@
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
     "drizzle-kit": "^0.31.11",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -50,5 +59,38 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^4.1.12"
+  },
+  "build": {
+    "appId": "dev.meeting-highlighter.app",
+    "productName": "Meeting Highlighter",
+    "directories": {
+      "output": "dist/app"
+    },
+    "files": [
+      "dist/desktop/**",
+      "dist/panel/**",
+      "drizzle/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "capture/mac/.build/release/mh-capture",
+        "to": "mh-capture"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dir"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "26.0",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Meeting Highlighter transcribes your microphone on this computer, so your words appear in the meeting transcript as \"Me\".",
+        "NSAudioCaptureUsageDescription": "Meeting Highlighter transcribes the meeting audio (the other people) on this computer. Audio is never saved or sent anywhere.",
+        "NSSpeechRecognitionUsageDescription": "Meeting Highlighter uses Apple's on-device speech recognition to turn meeting audio into text."
+      }
+    }
   }
 }

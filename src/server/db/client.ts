@@ -13,8 +13,9 @@ const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../../drizzle", import.meta.
 /**
  * Open the SQLite database (creating the file and folder if needed) and apply
  * any pending migrations. Pass ":memory:" for a throwaway database in tests.
+ * The packaged desktop app passes its own migrationsFolder (inside the app bundle).
  */
-export async function openDb(path: string) {
+export async function openDb(path: string, options: { migrationsFolder?: string } = {}) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const client = createClient({ url: path === ":memory:" ? ":memory:" : `file:${path}` });
 
@@ -26,7 +27,7 @@ export async function openDb(path: string) {
   await client.execute("PRAGMA foreign_keys = ON");
 
   const db = drizzle(client, { schema });
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  await migrate(db, { migrationsFolder: options.migrationsFolder ?? MIGRATIONS_FOLDER });
   return { db, client };
 }
 
