@@ -371,12 +371,11 @@ ahead.
 
 ## Still pending for the owner
 
-1. **Push to GitHub** if my push is refused again: `git push origin main`.
-2. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the
+1. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the
    permissions are asked for "Meeting Highlighter" instead of Terminal.
-3. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true`.
-4. A real Share test with your ngrok account (M4).
-5. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
+2. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true`.
+3. A real Share test with your ngrok account (M4).
+4. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
-6. For a public release: an Apple Developer account for signing and notarizing, an app icon, making the
+5. For a public release: an Apple Developer account for signing and notarizing, an app icon, making the
    repo public and publishing a release. All public or paid, so yours.
