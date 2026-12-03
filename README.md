@@ -82,6 +82,28 @@ your note; never the whole transcript. Limits: 10 flags per person per minute,
 With the Anthropic API, a request the model declines for policy reasons is
 retried on Anthropic's default fallback model (server-side fallback).
 
+## Share, summary and recap
+
+- **Share** (owner only) opens an ngrok tunnel and shows a link to give the other
+  participants. They need no install: they see the transcript, the flags and who
+  is here, and can flag too. Owner actions (capture, share, end) stay with you.
+  **Stop sharing** or **End meeting** closes the link and disconnects them.
+  One-time setup: `brew install ngrok`, then `ngrok config add-authtoken <token>`
+  (from your ngrok dashboard). Treat the link like a meeting password.
+- When capture starts, the panel offers a **message to paste into the meeting
+  chat** so everyone knows the call is being transcribed.
+- **Do** flags wait 30 s before they run, so Claude also hears the rest of the
+  request (ending the meeting runs them at once). Drafts can be copied or
+  downloaded as Markdown. Do never changes anything outside this app.
+- A **running summary** (cheap summary model, new lines only) is updated about
+  every 3 minutes; it is shown in the panel and given to Claude with each flag.
+- **End meeting** stops capture, closes sharing, updates the summary one last
+  time and writes the **recap** (every flag with its lines, note, answer or draft
+  and status) to `recordings/<meeting id>.recap.md`. The panel links to it, and
+  `GET /meetings/:id/recap` returns it as Markdown.
+- Meetings older than `TRANSCRIPT_RETENTION_DAYS` (default 30) are deleted,
+  with their recordings and recaps, on start and once a day.
+
 ## Replay a transcript
 
 ```sh

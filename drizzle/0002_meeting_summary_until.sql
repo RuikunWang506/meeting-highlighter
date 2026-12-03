@@ -1,0 +1,1 @@
+ALTER TABLE `meetings` ADD `summary_until_id` integer;

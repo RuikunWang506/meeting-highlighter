@@ -150,7 +150,7 @@ Your Mac
 ## Data model
 
 - `meetings`: id, title, status, panel_token (random secret), share_url, project_context, running_summary,
-  spend_cents (real), spend_cap_cents, started_at, ended_at
+  summary_until_id (last line the summary covers), spend_cents (real), spend_cap_cents, started_at, ended_at
 - `utterances`: id, meeting_id, source, source_key (unique per meeting), speaker, text, start_sec, end_sec
 - `flags`: id, meeting_id, utterance_ids (JSON array), window_start_sec, window_end_sec, created_by (display
   name), kind (`answer` | `do`), mode (`last_30s` | `lines`), note, status (`queued` | `running` | `done` |
@@ -173,12 +173,15 @@ Times are seconds since the meeting started.
 
 - Server to panel: `snapshot` (everything on connect), `utterance`, `utterance_partial`, `utterance_dropped`
   (echo), `meeting` (status and spend changes), `flag_created`, `flag_status`, `answer_token`, `flag_refused`
-  (to the sender only), `presence`, `capture_status`, `error`
+  (to the sender only), `presence`, `capture_status`, `error`. Close codes: 4404 (wrong id or token, or not
+  shared), 4403 (sharing stopped).
 - Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name },
   `presence` { display_name, selecting }, `latency_sample` (owner's panel only, per-word latency)
 
 Only the meeting owner on localhost may start or stop capture, share or end the meeting. People using the share
-link can view and flag only.
+link can view and flag only, and only while the meeting is shared. "Owner" means: connection from 127.0.0.1, no
+`X-Forwarded-For` (ngrok adds it), and a localhost `Host` header. In development the tunnel points at Vite, whose
+`server.fs.allow` is limited to `src/` and `node_modules/` so the tunnel can't reach `data/` or `recordings/`.
 
 ## What Claude receives for each flag
 

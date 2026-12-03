@@ -15,7 +15,7 @@ import {
   type TranscriptState,
 } from "./transcriptState.js";
 
-export type Connection = "connecting" | "open" | "reconnecting" | "not_found";
+export type Connection = "connecting" | "open" | "reconnecting" | "not_found" | "sharing_ended";
 
 // useReducer takes actions; ours are server messages, plus a timer "tick".
 type Action =
@@ -106,6 +106,8 @@ export function useMeeting(meetingId: string, token: string) {
         if (closedByUs) return;
         // 4404: wrong meeting id or token. Retrying won't help.
         if (event.code === 4404) return setConnection("not_found");
+        // 4403: the owner stopped sharing or ended the meeting.
+        if (event.code === 4403) return setConnection("sharing_ended");
         setConnection("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 10_000);
@@ -142,5 +144,27 @@ export async function ownerAction(
     return body.error ?? `The server said ${response.status}`;
   } catch {
     return "The server can't be reached";
+  }
+}
+
+/** Turns sharing on (POST) or off (DELETE). Returns the share link, or an error message. */
+export async function shareAction(
+  meetingId: string,
+  token: string,
+  method: "POST" | "DELETE",
+): Promise<{ shareUrl: string | null } | { error: string }> {
+  try {
+    const response = await fetch(`/meetings/${encodeURIComponent(meetingId)}/share`, {
+      method,
+      headers: { "x-panel-token": token },
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      shareUrl?: string | null;
+      error?: string;
+    };
+    if (response.ok) return { shareUrl: body.shareUrl ?? null };
+    return { error: body.error ?? `The server said ${response.status}` };
+  } catch {
+    return { error: "The server can't be reached" };
   }
 }

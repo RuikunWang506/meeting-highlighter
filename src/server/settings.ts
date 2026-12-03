@@ -53,6 +53,10 @@ const settingsFields = z.object({
   // permissions, e.g. "--system-file /path/to/others.aiff --mic-file /path/to/me.aiff".
   MAC_CAPTURE_ARGS: optionalString.transform((v) => (v ? v.split(/\s+/) : [])),
 
+  // The ngrok agent for the Share link (install: brew install ngrok, then
+  // ngrok config add-authtoken <token>).
+  NGROK_BIN: optionalString.transform((v) => v ?? "ngrok"),
+
   // "anthropic": a real API (Anthropic, or DeepSeek through AI_BASE_URL).
   // "fake": canned answers with no API call and no cost, for trying the app and for tests.
   AI_PROVIDER: z.enum(["anthropic", "fake"]).default("anthropic"),

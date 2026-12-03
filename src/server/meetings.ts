@@ -1,11 +1,13 @@
 // Meeting endpoints and the panel's WebSocket.
 //
 // Access:
-// - Anyone with the meeting's panel token can watch and flag.
-// - Only the owner (a request from this computer, not through a tunnel) can
-//   create meetings, start or stop capture, send lines and end the meeting.
+// - The owner (a request from this computer, not through a tunnel) can do
+//   everything: create meetings, start or stop capture, share, send lines, end.
+// - Anyone else needs the meeting's panel token AND the meeting must be shared
+//   right now. They can watch and flag only. Stopping sharing (or ending the
+//   meeting) disconnects them and refuses them from then on.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -13,6 +15,7 @@ import {
   type CreateMeetingResponse,
   clientMessageSchema,
   createMeetingBodySchema,
+  type ShareResponse,
 } from "../shared/messages.js";
 import { CaptureBusyError, type CaptureController } from "./capture.js";
 import type { Db } from "./db/client.js";
@@ -21,6 +24,9 @@ import type { FlagService } from "./flags.js";
 import type { Ingest } from "./ingest.js";
 import type { LatencyLog } from "./latency.js";
 import { type MeetingHub, toMeetingView, toUtteranceView } from "./live.js";
+import { recapFor, writeRecap } from "./recap.js";
+import type { SummaryService } from "./summary.js";
+import { type Tunnel, TunnelError } from "./tunnel.js";
 
 export type MeetingRoutesOptions = {
   db: Db;
@@ -29,6 +35,12 @@ export type MeetingRoutesOptions = {
   capture: CaptureController;
   latency: LatencyLog;
   flags: FlagService;
+  /** The Share tunnel. Without it, Share answers that sharing isn't set up. */
+  tunnel?: Tunnel;
+  /** The running summary, updated one last time when the meeting ends. */
+  summary?: SummaryService;
+  /** Folder to write <meeting id>.recap.md into when a meeting ends (none: don't write). */
+  recapDir?: string;
   /** Where the panel is served, e.g. http://localhost:5173 in development. */
   panelUrl: string;
   defaultSpendCapCents: number;
@@ -36,14 +48,27 @@ export type MeetingRoutesOptions = {
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
+/** The host name from a Host header, without the port: "localhost:5173" → "localhost", "[::1]:3000" → "::1". */
+export function hostName(host: string | undefined): string {
+  if (!host) return "";
+  if (host.startsWith("[")) return host.slice(1, host.indexOf("]"));
+  return host.split(":")[0] ?? "";
+}
+
 /**
- * True for a request from a browser or script on this computer.
- * A tunnel (ngrok, M4) also connects from 127.0.0.1, but adds an
- * X-Forwarded-For header, so requests with that header are never the owner.
- * M4 must keep this true for the tunnel it uses.
+ * True for a request from a browser or script on this computer. Three checks,
+ * because the share tunnel (ngrok) also connects from 127.0.0.1:
+ * - the connection comes from this computer,
+ * - there is no X-Forwarded-For header (ngrok adds one with the real address),
+ * - the Host header names this computer (through the tunnel it is the public
+ *   ngrok name, and Vite's dev proxy passes the Host header on unchanged).
  */
 export function isLocalRequest(request: FastifyRequest): boolean {
-  return LOOPBACK.has(request.ip ?? "") && request.headers["x-forwarded-for"] === undefined;
+  const host = hostName(request.headers.host);
+  const localHost = host === "localhost" || host.endsWith(".localhost") || LOOPBACK.has(host);
+  return (
+    LOOPBACK.has(request.ip ?? "") && request.headers["x-forwarded-for"] === undefined && localHost
+  );
 }
 
 /**
@@ -99,9 +124,16 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       reply.code(404).send({ error: "Meeting not found" });
       return null;
     }
-    if (ownerOnly && !isLocalRequest(request)) {
-      reply.code(403).send({ error: "Only the meeting owner can do this" });
-      return null;
+    if (!isLocalRequest(request)) {
+      if (ownerOnly) {
+        reply.code(403).send({ error: "Only the meeting owner can do this" });
+        return null;
+      }
+      // Guests come in through the share link, which works only while sharing is on.
+      if (!meeting.shareUrl) {
+        reply.code(404).send({ error: "Meeting not found" });
+        return null;
+      }
     }
     return meeting;
   }
@@ -162,13 +194,94 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     return { capture: hub.captureStatus(meeting.id) };
   });
 
+  /** Turns sharing off for a meeting; stops the tunnel when no meeting is shared any more. */
+  async function unshare(meeting: Meeting): Promise<Meeting> {
+    const [updated] = await db
+      .update(meetings)
+      .set({ shareUrl: null })
+      .where(eq(meetings.id, meeting.id))
+      .returning();
+    hub.closeGuests(meeting.id);
+    if (updated) hub.broadcast(meeting.id, { type: "meeting", meeting: toMeetingView(updated) });
+    const [stillShared] = await db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(isNotNull(meetings.shareUrl))
+      .limit(1);
+    if (!stillShared) await options.tunnel?.close();
+    return updated ?? meeting;
+  }
+
+  app.post("/meetings/:id/share", async (request, reply) => {
+    const meeting = await authorize(request, reply, { ownerOnly: true });
+    if (!meeting) return;
+    if (meeting.status === "ended") return reply.code(409).send({ error: "The meeting has ended" });
+    if (!options.tunnel)
+      return reply.code(501).send({ error: "Sharing is not set up on this server" });
+    let publicUrl: string;
+    try {
+      publicUrl = await options.tunnel.open();
+    } catch (error) {
+      if (error instanceof TunnelError) return reply.code(502).send({ error: error.message });
+      throw error;
+    }
+    const shareUrl = `${publicUrl}/m/${meeting.id}?t=${meeting.panelToken}`;
+    const [updated] = await db
+      .update(meetings)
+      .set({ shareUrl })
+      .where(eq(meetings.id, meeting.id))
+      .returning();
+    if (updated) hub.broadcast(meeting.id, { type: "meeting", meeting: toMeetingView(updated) });
+    const response: ShareResponse = { shareUrl };
+    return response;
+  });
+
+  app.delete("/meetings/:id/share", async (request, reply) => {
+    const meeting = await authorize(request, reply, { ownerOnly: true });
+    if (!meeting) return;
+    await unshare(meeting);
+    const response: ShareResponse = { shareUrl: null };
+    return response;
+  });
+
+  /**
+   * After the meeting ended: one last summary update, wait (up to 2 minutes)
+   * for flags still running, then write the recap file.
+   */
+  async function finish(meetingId: string) {
+    await options.summary?.update(meetingId, { force: true });
+    await Promise.race([flags.idle(), new Promise((resolve) => setTimeout(resolve, 120_000))]);
+    if (options.recapDir) {
+      const path = await writeRecap(db, options.recapDir, meetingId);
+      if (path) app.log.info(`Recap written to ${path}`);
+    }
+  }
+
   app.post("/meetings/:id/end", async (request, reply) => {
     const meeting = await authorize(request, reply, { ownerOnly: true });
     if (!meeting) return;
+    if (meeting.status === "ended") return { meeting: toMeetingView(meeting) };
     await capture.stop(meeting.id);
-    // The recap is written here from M4.
-    const ended = meeting.status === "ended" ? meeting : await setStatus(meeting, "ended");
+    // Nothing more will be said, so Do flags waiting for the rest of the request run now.
+    flags.runWaitingNow(meeting.id);
+    // Close the share link: guests are disconnected (they could copy answers until now).
+    if (meeting.shareUrl) await unshare(meeting);
+    const ended = await setStatus(meeting, "ended");
+    // The recap is finished in the background; GET /meetings/:id/recap always shows the latest.
+    finish(meeting.id).catch((error) => app.log.error(error, "Finishing the meeting failed"));
     return { meeting: toMeetingView(ended) };
+  });
+
+  // The recap as Markdown. ?download=1 saves it as a file.
+  app.get("/meetings/:id/recap", async (request, reply) => {
+    const meeting = await authorize(request, reply, { ownerOnly: false });
+    if (!meeting) return;
+    const recap = (await recapFor(db, meeting.id)) ?? "";
+    reply.type("text/markdown; charset=utf-8");
+    if ((request.query as { download?: string }).download) {
+      reply.header("content-disposition", `attachment; filename="meeting-recap-${meeting.id}.md"`);
+    }
+    return recap;
   });
 
   // Transcript lines from a local source that runs outside the server
@@ -201,6 +314,11 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       return;
     }
     const isOwner = isLocalRequest(request);
+    // Guests (through the tunnel) only while the meeting is shared.
+    if (!isOwner && !meeting.shareUrl) {
+      socket.close(4404, "Meeting not found");
+      return;
+    }
 
     socket.on("message", (data) => {
       let message: ClientMessage;
@@ -213,6 +331,9 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       // Latency is measured on the owner's panel only: it shares the computer's clock.
       if (message.type === "latency_sample" && isOwner) {
         latency.add(meeting.id, "panel", message.sourceKey, message.latenciesMs);
+      }
+      if (message.type === "presence") {
+        hub.setPresence(meeting.id, socket, message.display_name, message.selecting);
       }
       if (message.type === "create_flag") {
         flags
@@ -228,7 +349,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       }
     });
 
-    hub.join(meeting.id, socket);
+    hub.join(meeting.id, socket, { isOwner });
     const stored = await db
       .select()
       .from(utterances)
@@ -241,6 +362,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       capture: hub.captureStatus(meeting.id),
       isOwner,
       flags: await flags.list(meeting.id),
+      presence: hub.presence(meeting.id),
     });
   });
 }

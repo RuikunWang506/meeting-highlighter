@@ -179,8 +179,12 @@ export function createFakeAiClient(options: FakeAiOptions = {}): AiClient {
     async stream(request, onText, signal) {
       options.onRequest?.(request);
       if (options.failWith) throw new Error(options.failWith);
-      // The prompt marks the flagged lines with <flagged> … </flagged> (see prompt.ts).
-      const flagged = /<flagged>\n?([\s\S]*?)<\/flagged>/.exec(request.user)?.[1]?.trim() ?? "";
+      // The prompt marks the lines it is about with <flagged> (prompt.ts) or
+      // <new_transcript> (summary.ts).
+      const flagged =
+        /<(?:flagged|new_transcript)>\n?([\s\S]*?)<\/(?:flagged|new_transcript)>/
+          .exec(request.user)?.[1]
+          ?.trim() ?? "";
       const label = { answer: "answer", do: "draft", summary: "summary" }[request.task];
       const text = `This is a fake ${label} (AI_PROVIDER=fake, no AI was called). It was asked about:\n\n${flagged || "(no lines)"}`;
       const words = text.split(/(?<=\s)/); // keep the spaces with the words

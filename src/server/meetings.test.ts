@@ -10,15 +10,18 @@ import { FlagService } from "./flags.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
-import { tokenMatches } from "./meetings.js";
+import { hostName, tokenMatches } from "./meetings.js";
+import { Tunnel } from "./tunnel.js";
 
 const FAKE_HELPER = fileURLToPath(
   new URL("./sources/testdata/fake-mh-capture.mjs", import.meta.url),
 );
+const FAKE_NGROK = fileURLToPath(new URL("./sources/testdata/fake-ngrok.mjs", import.meta.url));
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 let capture: CaptureController;
 let flags: FlagService;
+let tunnel: Tunnel;
 
 beforeEach(async () => {
   const { db } = await openDb(":memory:");
@@ -43,6 +46,7 @@ beforeEach(async () => {
     log: () => {},
   });
   flags.listenTo(ingest);
+  tunnel = new Tunnel({ command: process.execPath, args: [FAKE_NGROK], port: 5173, log: () => {} });
   app = await buildApp({
     checkDb: async () => true,
     meetings: {
@@ -52,6 +56,7 @@ beforeEach(async () => {
       capture,
       latency,
       flags,
+      tunnel,
       panelUrl: "http://localhost:5173",
       defaultSpendCapCents: 500,
     },
@@ -62,6 +67,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await capture.stopAll();
   await flags.idle();
+  await tunnel.close();
   await app.close();
 });
 
@@ -75,13 +81,20 @@ async function createMeeting(): Promise<CreateMeetingResponse> {
   return response.json();
 }
 
-/** Opens the panel WebSocket and collects every message it receives. */
-async function connect(path: string) {
+/**
+ * Opens the panel WebSocket and collects every message it receives.
+ * As the owner by default; `guest` connects like someone coming through the
+ * share tunnel (from 127.0.0.1, but with the tunnel's headers).
+ */
+async function connect(path: string, { guest = false } = {}) {
   const messages: ServerMessage[] = [];
-  // The second argument fakes the parts of the request we read: a local connection.
+  // The second argument fakes the parts of the request we read.
+  const headers = guest
+    ? { host: "fake-share.ngrok-free.app", "x-forwarded-for": "203.0.113.9" }
+    : { host: "localhost:5173" };
   const socket: WebSocket = await app.injectWS(
     path,
-    { socket: { remoteAddress: "127.0.0.1" } } as never,
+    { socket: { remoteAddress: "127.0.0.1" }, headers } as never,
     {
       onInit: (ws) => ws.on("message", (data) => messages.push(JSON.parse(String(data)))),
     },
@@ -111,6 +124,15 @@ const finalLine = {
   isFinal: true,
 };
 
+describe("hostName", () => {
+  it("drops the port", () => {
+    expect(hostName("localhost:5173")).toBe("localhost");
+    expect(hostName("[::1]:3000")).toBe("::1");
+    expect(hostName("abc.ngrok-free.app")).toBe("abc.ngrok-free.app");
+    expect(hostName(undefined)).toBe("");
+  });
+});
+
 describe("tokenMatches", () => {
   it("accepts only the exact token", () => {
     expect(tokenMatches("abc", "abc")).toBe(true);
@@ -135,12 +157,19 @@ describe("POST /meetings", () => {
       remoteAddress: "203.0.113.5",
     });
     expect(remote.statusCode).toBe(403);
-    const tunnel = await app.inject({
+    const forwarded = await app.inject({
       method: "POST",
       url: "/meetings",
       headers: { "x-forwarded-for": "203.0.113.5" },
     });
-    expect(tunnel.statusCode).toBe(403);
+    expect(forwarded.statusCode).toBe(403);
+    // Even without X-Forwarded-For, a request for the tunnel's host name is not the owner.
+    const publicHost = await app.inject({
+      method: "POST",
+      url: "/meetings",
+      headers: { host: "fake-share.ngrok-free.app" },
+    });
+    expect(publicHost.statusCode).toBe(403);
   });
 });
 
@@ -364,5 +393,127 @@ describe("panel WebSocket", () => {
       expect(owner.messages).toContainEqual(expect.objectContaining({ type: "error" })),
     );
     for (const panel of [owner, guest, late]) panel.socket.terminate();
+  });
+
+  it("shares a meeting with guests, shows who is here, and stops sharing", async () => {
+    const meeting = await createMeeting();
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      payload: finalLine,
+    });
+    const panelPath = `/m/${meeting.id}/ws?t=${meeting.panelToken}`;
+
+    // Not shared yet: a guest with the right token is still refused.
+    const early = await connect(panelPath, { guest: true });
+    const earlyCode = await new Promise((resolve) => early.socket.on("close", resolve));
+    expect(earlyCode).toBe(4404);
+
+    const owner = await connect(panelPath);
+    const shared = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+    });
+    expect(shared.json()).toEqual({
+      shareUrl: `https://fake-share.ngrok-free.app/m/${meeting.id}?t=${meeting.panelToken}`,
+    });
+    await eventually(() =>
+      expect(owner.messages).toContainEqual({
+        type: "meeting",
+        meeting: expect.objectContaining({ shareUrl: shared.json().shareUrl }),
+      }),
+    );
+
+    // A guest can join, say who they are, and flag, but not use owner actions.
+    const guest = await connect(panelPath, { guest: true });
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+    expect((guest.messages[0] as Extract<ServerMessage, { type: "snapshot" }>).isOwner).toBe(false);
+    owner.socket.send(JSON.stringify({ type: "presence", display_name: "Host", selecting: false }));
+    guest.socket.send(JSON.stringify({ type: "presence", display_name: "Ana", selecting: true }));
+    await eventually(() =>
+      expect(owner.messages.filter((m) => m.type === "presence").at(-1)).toEqual({
+        type: "presence",
+        people: [
+          { id: expect.any(String), name: "Host", selecting: false, isOwner: true },
+          { id: expect.any(String), name: "Ana", selecting: true, isOwner: false },
+        ],
+      }),
+    );
+    guest.socket.send(
+      JSON.stringify({
+        type: "create_flag",
+        kind: "answer",
+        mode: "last_30s",
+        display_name: "Ana",
+      }),
+    );
+    await eventually(() =>
+      expect(owner.messages).toContainEqual({
+        type: "flag_created",
+        flag: expect.objectContaining({ createdBy: "Ana" }),
+      }),
+    );
+    const guestEnd = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+      headers: { host: "fake-share.ngrok-free.app", "x-forwarded-for": "203.0.113.9" },
+    });
+    expect(guestEnd.statusCode).toBe(403);
+
+    // Stop sharing: the guest is disconnected and can't come back.
+    const guestClosed = new Promise((resolve) => guest.socket.on("close", resolve));
+    const stopped = await app.inject({
+      method: "DELETE",
+      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+    });
+    expect(stopped.json()).toEqual({ shareUrl: null });
+    expect(await guestClosed).toBe(4403);
+    expect(tunnel.url).toBeNull(); // no meeting shared any more, so the tunnel is closed
+    const again = await connect(panelPath, { guest: true });
+    expect(await new Promise((resolve) => again.socket.on("close", resolve))).toBe(4404);
+    owner.socket.terminate();
+  });
+
+  it("ends a meeting: runs waiting flags, closes sharing, and serves the recap", async () => {
+    const meeting = await createMeeting();
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      payload: finalLine,
+    });
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+    });
+    const owner = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    // A Do flag waits 30 s for the rest of the request...
+    owner.socket.send(
+      JSON.stringify({ type: "create_flag", kind: "do", mode: "last_30s", display_name: "Host" }),
+    );
+    await eventually(() =>
+      expect(owner.messages).toContainEqual({
+        type: "flag_created",
+        flag: expect.objectContaining({ kind: "do", waitingUntilMs: expect.any(Number) }),
+      }),
+    );
+    // ...but ending the meeting runs it right away.
+    const ended = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+    });
+    expect(ended.json().meeting).toMatchObject({ status: "ended", shareUrl: null });
+    expect(tunnel.url).toBeNull();
+    await flags.idle();
+
+    const recap = await app.inject({
+      method: "GET",
+      url: `/meetings/${meeting.id}/recap?t=${meeting.panelToken}&download=1`,
+    });
+    expect(recap.headers["content-type"]).toContain("text/markdown");
+    expect(recap.headers["content-disposition"]).toContain("attachment");
+    expect(recap.body).toContain("# Recap: Standup");
+    expect(recap.body).toContain("### 1. Do");
+    expect(recap.body).toContain("fake draft");
+    owner.socket.terminate();
   });
 });

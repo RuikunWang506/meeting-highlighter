@@ -26,6 +26,8 @@ export const meetings = sqliteTable("meetings", {
   shareUrl: text("share_url"),
   projectContext: text("project_context"),
   runningSummary: text("running_summary"),
+  // The last utterance id the running summary covers; only newer lines are summarized next time.
+  summaryUntilId: integer("summary_until_id"),
   // A float, because one flag can cost a fraction of a cent.
   spendCents: real("spend_cents").notNull().default(0),
   spendCapCents: integer("spend_cap_cents").notNull().default(500),

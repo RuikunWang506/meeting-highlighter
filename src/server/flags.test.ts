@@ -299,4 +299,27 @@ describe("FlagService", () => {
     expect(rows.find((f) => f.createdBy === "Ben")?.result).toContain("fake draft");
     expect(requests.map((r) => r.task).sort()).toEqual(["answer", "do"]);
   });
+
+  it("lets Do flags wait for the rest of the request, unless the meeting ends", async () => {
+    const m = await meeting();
+    const flagService = service({ doWaitMs: 60_000 });
+    await say(m.id, "others-1", "Can someone draft a ticket", 0);
+    const created = await flagService.create(m.id, { ...answerLast30, kind: "do" }, "ana");
+    // Panels are told how long it waits.
+    expect(created.ok && created.flag.waitingUntilMs).toBeGreaterThan(Date.now() + 50_000);
+    // Said after the flag: Claude should see it, as the rest of the request.
+    await say(m.id, "others-2", "for raising the enterprise limit.", 10);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requests).toHaveLength(0);
+
+    flagService.runWaitingNow(m.id);
+    await flagService.idle();
+    expect(requests[0]?.task).toBe("do");
+    expect(requests[0]?.model).toBe("claude-opus-5-5");
+    expect(requests[0]?.user).toContain(
+      "<transcript_after>\n[0:10] Others: for raising the enterprise limit.\n</transcript_after>",
+    );
+    const [flag] = await flagService.list(m.id);
+    expect(flag).toMatchObject({ status: "done", waitingUntilMs: null });
+  });
 });

@@ -3,6 +3,13 @@ import type { CaptureStatus, MeetingView } from "../shared/messages.js";
 import type { FlagKind } from "../shared/types.js";
 import { FlagBar, FlagList, KIND_STYLE, useDisplayName } from "./Flags.js";
 import { createFlagMessage, flaggedLines, toggleSelection } from "./flagInput.js";
+import {
+  ConsentBanner,
+  Presence,
+  RecapBanner,
+  ShareBanner,
+  ShareControl,
+} from "./MeetingExtras.js";
 import { type Row, rows as toRows } from "./transcriptState.js";
 import { type Connection, ownerAction, useMeeting } from "./useMeeting.js";
 
@@ -19,6 +26,18 @@ export function MeetingPage({ meetingId, token }: Props) {
   const [lastClicked, setLastClicked] = useState<number | null>(null);
   const rows = toRows(state);
   const flagged = useMemo(() => flaggedLines(state.flags), [state.flags]);
+
+  // Tell the others who we are and whether we're picking lines. Sent again
+  // after a reconnect, since the server forgets a closed connection.
+  const selecting = selected.size > 0;
+  useEffect(() => {
+    if (connection !== "open") return;
+    const timer = setTimeout(
+      () => send({ type: "presence", display_name: displayName.trim() || "Guest", selecting }),
+      300, // wait for typing in the name field to pause
+    );
+    return () => clearTimeout(timer);
+  }, [connection, displayName, selecting, send]);
 
   function flag(kind: FlagKind, note: string) {
     send(createFlagMessage(kind, selected, note, displayName));
@@ -39,10 +58,17 @@ export function MeetingPage({ meetingId, token }: Props) {
     setBusy(false);
   }
 
-  if (connection === "not_found") {
+  if (connection === "not_found" || connection === "sharing_ended") {
     return (
       <main className="mx-auto max-w-2xl p-6 text-slate-700">
-        Meeting not found. Check that you have the full link, including the <code>?t=…</code> part.
+        {connection === "sharing_ended" ? (
+          "The host stopped sharing this meeting (or ended it)."
+        ) : (
+          <>
+            Meeting not found, or no longer shared. Check that you have the full link, including the{" "}
+            <code>?t=…</code> part.
+          </>
+        )}
       </main>
     );
   }
@@ -62,9 +88,13 @@ export function MeetingPage({ meetingId, token }: Props) {
             {(meeting.spendCapCents / 100).toFixed(2)}
           </span>
         )}
+        <Presence people={state.presence} />
         <StatusPill capture={capture} meeting={meeting} connection={connection} />
         {isOwner && !ended && (
           <>
+            {meeting && (
+              <ShareControl meeting={meeting} token={token} disabled={connection !== "open"} />
+            )}
             {running ? (
               <button
                 type="button"
@@ -109,6 +139,9 @@ export function MeetingPage({ meetingId, token }: Props) {
           {state.error.fix && <p className="mt-1">{state.error.fix}</p>}
         </Banner>
       )}
+      {isOwner && meeting?.shareUrl && <ShareBanner shareUrl={meeting.shareUrl} />}
+      {ended && <RecapBanner meetingId={meetingId} token={token} />}
+      {isOwner && capture.state === "live" && <ConsentBanner meetingId={meetingId} />}
       {isOwner && running && (
         <Banner tone="info">
           Tip: use headphones. Without them the mic also hears the other people; most of those
@@ -135,7 +168,7 @@ export function MeetingPage({ meetingId, token }: Props) {
             </footer>
           )}
         </div>
-        <FlagList flags={state.flags} />
+        <FlagList flags={state.flags} summary={meeting?.runningSummary ?? null} />
       </div>
     </div>
   );

@@ -3,11 +3,15 @@ import { createAiClient, DEFAULT_PRICES } from "./ai.js";
 import { buildApp } from "./app.js";
 import { CaptureController } from "./capture.js";
 import { openDb } from "./db/client.js";
+import { meetings } from "./db/schema.js";
 import { FlagService } from "./flags.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
+import { deleteOldMeetings } from "./retention.js";
 import { loadDotEnv, loadSettings, panelUrl } from "./settings.js";
+import { SummaryService } from "./summary.js";
+import { Tunnel } from "./tunnel.js";
 
 loadDotEnv();
 const settings = loadSettings();
@@ -35,16 +39,38 @@ const capture = new CaptureController({
 });
 
 // Flags and their AI calls. AI_PRICES in .env adds to or overrides the built-in prices.
+const ai = createAiClient(settings);
+const prices = { ...DEFAULT_PRICES, ...settings.AI_PRICES };
 const flags = new FlagService({
   db,
   hub,
-  ai: createAiClient(settings),
+  ai,
   models: { answer: settings.AI_MODEL_ANSWER, do: settings.AI_MODEL_DO },
-  prices: { ...DEFAULT_PRICES, ...settings.AI_PRICES },
+  prices,
   latency,
   log: (message) => log(message),
 });
 flags.listenTo(ingest);
+
+// The running summary of each live meeting, every ~3 minutes.
+const summary = new SummaryService({
+  db,
+  hub,
+  ai,
+  model: settings.AI_MODEL_SUMMARY,
+  prices,
+  log: (message) => log(message),
+});
+
+// The Share link forwards to wherever the panel is served (Vite in development).
+const panelPort = Number(new URL(panelUrl(settings)).port) || 80;
+const tunnel = new Tunnel({
+  command: settings.NGROK_BIN,
+  port: panelPort,
+  log: (message) => log(message),
+});
+// No tunnel survives a restart, so no meeting is shared after one.
+await db.update(meetings).set({ shareUrl: null });
 
 const app = await buildApp({
   checkDb: async () => {
@@ -60,6 +86,9 @@ const app = await buildApp({
     capture,
     latency,
     flags,
+    tunnel,
+    summary,
+    recapDir: settings.RECORDINGS_DIR,
     panelUrl: panelUrl(settings),
     defaultSpendCapCents: settings.DEFAULT_SPEND_CAP_CENTS,
   },
@@ -69,11 +98,30 @@ if (settings.AI_PROVIDER === "fake")
   app.log.warn("AI_PROVIDER=fake: flags get canned answers, no AI is called");
 // Flags left unfinished when the server last stopped.
 await flags.resumePending();
+summary.start();
+
+// Delete meetings older than TRANSCRIPT_RETENTION_DAYS now and once a day.
+async function applyRetention() {
+  const count = await deleteOldMeetings(db, {
+    days: settings.TRANSCRIPT_RETENTION_DAYS,
+    recordingsDir: settings.RECORDINGS_DIR,
+  });
+  if (count > 0) {
+    log(`Deleted ${count} meeting(s) older than ${settings.TRANSCRIPT_RETENTION_DAYS} days`);
+  }
+}
+await applyRetention();
+setInterval(
+  () => applyRetention().catch((error) => log(`Retention failed: ${error}`)),
+  24 * 60 * 60 * 1000,
+).unref();
 
 // Stop capture, close the server and the database cleanly on Ctrl+C or a stop signal.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await capture.stopAll();
+    summary.stop();
+    await tunnel.close();
     await app.close();
     client.close();
     process.exit(0);

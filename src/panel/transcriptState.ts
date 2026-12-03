@@ -5,6 +5,7 @@ import type {
   FlagView,
   MeetingView,
   PartialView,
+  PresenceView,
   ServerMessage,
   UtteranceView,
 } from "../shared/messages.js";
@@ -22,6 +23,8 @@ export type TranscriptState = {
   flags: FlagView[];
   /** Why this panel's last flag was refused, until the next flag works. */
   flagRefused: string | null;
+  /** Who has the panel open. */
+  presence: PresenceView[];
 };
 
 export const initialState: TranscriptState = {
@@ -33,6 +36,7 @@ export const initialState: TranscriptState = {
   error: null,
   flags: [],
   flagRefused: null,
+  presence: [],
 };
 
 /** A row to draw: a final line or a partial one. */
@@ -85,6 +89,7 @@ export function applyMessage(
         utterances: message.utterances,
         partials: {},
         flags: message.flags,
+        presence: message.presence,
       };
     case "utterance":
       return {
@@ -137,6 +142,8 @@ export function applyMessage(
       };
     case "flag_refused":
       return { ...state, flagRefused: message.message };
+    case "presence":
+      return { ...state, presence: message.people };
   }
 }
 

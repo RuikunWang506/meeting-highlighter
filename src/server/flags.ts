@@ -56,13 +56,18 @@ export type FlagServiceOptions = {
   log?: (message: string) => void;
   maxRunningPerMeeting?: number;
   maxFlagsPerMinute?: number;
+  /**
+   * How long a Do flag waits before it runs, so Claude also gets the rest of
+   * the request (people keep talking after they flag). Default 30 s.
+   */
+  doWaitMs?: number;
   /** The clock, in ms. Tests pass their own. */
   now?: () => number;
 };
 
 export type CreateResult = { ok: true; flag: FlagView } | { ok: false; message: string };
 
-export function toFlagView(flag: Flag, streamingText?: string): FlagView {
+export function toFlagView(flag: Flag, streamingText?: string, waitingUntilMs?: number): FlagView {
   return {
     id: flag.id,
     kind: flag.kind,
@@ -80,6 +85,7 @@ export function toFlagView(flag: Flag, streamingText?: string): FlagView {
     latencyFirstTokenMs: flag.latencyFirstTokenMs,
     costCents: flag.costCents,
     createdAtMs: flag.createdAt.getTime(),
+    waitingUntilMs: waitingUntilMs ?? null,
   };
 }
 
@@ -105,6 +111,11 @@ export class FlagService {
   >();
   /** The answer text so far for running flags. */
   private readonly streaming = new Map<string, string>();
+  /** Do flags waiting for the rest of the request: when they will run, and how to run them sooner. */
+  private readonly waiting = new Map<
+    string,
+    { meetingId: string; untilMs: number; runNow: () => void }
+  >();
   /** Work in progress, so tests and shutdown can wait for it. */
   private readonly pending = new Set<Promise<void>>();
 
@@ -238,9 +249,10 @@ export class FlagService {
       .returning();
     if (!flag) throw new Error("Flag was not created");
 
-    const view = toFlagView(flag);
+    const waitMs = flag.kind === "do" ? (this.options.doWaitMs ?? DO_CONTEXT_AFTER_SEC * 1000) : 0;
+    this.schedule(flag, this.now(), waitMs);
+    const view = this.view(flag);
     this.options.hub.broadcast(meetingId, { type: "flag_created", flag: view });
-    this.schedule(flag, this.now());
     return { ok: true, flag: view };
   }
 
@@ -251,7 +263,19 @@ export class FlagService {
       .from(flagsTable)
       .where(eq(flagsTable.meetingId, meetingId))
       .orderBy(asc(flagsTable.createdAt));
-    return rows.map((flag) => toFlagView(flag, this.streaming.get(flag.id)));
+    return rows.map((flag) => this.view(flag));
+  }
+
+  /** The flag as panels see it, with what only memory knows (streamed text, waiting time). */
+  private view(flag: Flag): FlagView {
+    return toFlagView(flag, this.streaming.get(flag.id), this.waiting.get(flag.id)?.untilMs);
+  }
+
+  /** Runs the meeting's waiting Do flags now (the meeting ended: nothing more will be said). */
+  runWaitingNow(meetingId: string) {
+    for (const entry of this.waiting.values()) {
+      if (entry.meetingId === meetingId) entry.runNow();
+    }
   }
 
   /**
@@ -282,14 +306,40 @@ export class FlagService {
     while (this.pending.size > 0) await Promise.all([...this.pending]);
   }
 
-  /** Queue the flag's AI call behind the meeting's concurrency limit. */
-  private schedule(flag: Flag, receivedAtMs: number | null) {
+  /** Resolves after `waitMs`, or sooner if runWaitingNow is called for the flag's meeting. */
+  private wait(flag: Flag, waitMs: number): Promise<void> {
+    if (waitMs <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const runNow = () => {
+        clearTimeout(timer);
+        this.waiting.delete(flag.id);
+        resolve();
+      };
+      const timer = setTimeout(runNow, waitMs);
+      this.waiting.set(flag.id, {
+        meetingId: flag.meetingId,
+        untilMs: this.now() + waitMs,
+        runNow,
+      });
+    });
+  }
+
+  /**
+   * Queue the flag's AI call behind the meeting's concurrency limit, after an
+   * optional wait (Do flags). `receivedAtMs` is null for resumed flags.
+   */
+  private schedule(flag: Flag, receivedAtMs: number | null, waitMs = 0) {
     let limit = this.limiters.get(flag.meetingId);
     if (!limit) {
       limit = pLimit(this.options.maxRunningPerMeeting ?? 3);
       this.limiters.set(flag.meetingId, limit);
     }
-    const work = limit(() => this.run(flag.id, receivedAtMs))
+    const work = this.wait(flag, waitMs)
+      // For a Do flag, time to first text counts from the end of its wait.
+      .then(() => {
+        const readyAtMs = receivedAtMs === null ? null : Math.max(receivedAtMs, this.now());
+        return limit(() => this.run(flag.id, readyAtMs));
+      })
       .catch((error) => this.log(`Flag ${flag.id} could not run: ${String(error)}`))
       .finally(() => this.pending.delete(work));
     this.pending.add(work);
@@ -400,7 +450,7 @@ export class FlagService {
       if (flag) {
         this.options.hub.broadcast(flag.meetingId, {
           type: "flag_status",
-          flag: toFlagView(flag, this.streaming.get(flag.id)),
+          flag: this.view(flag),
         });
       }
     };

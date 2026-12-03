@@ -1,8 +1,11 @@
-// Keeps track of the panels connected to each meeting and sends them messages.
+// Keeps track of the panels connected to each meeting, who they are
+// (presence), and sends them messages.
+import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import type {
   CaptureStatus,
   MeetingView,
+  PresenceView,
   ServerMessage,
   UtteranceView,
 } from "../shared/messages.js";
@@ -17,6 +20,8 @@ export function toMeetingView(meeting: Meeting): MeetingView {
     startedAtMs: meeting.startedAt.getTime(),
     spendCents: meeting.spendCents,
     spendCapCents: meeting.spendCapCents,
+    shareUrl: meeting.shareUrl,
+    runningSummary: meeting.runningSummary,
   };
 }
 
@@ -33,23 +38,71 @@ export function toUtteranceView(utterance: Utterance, wordEndsSec?: number[]): U
   };
 }
 
+/** What the hub knows about one open panel. */
+type Panel = {
+  id: string;
+  isOwner: boolean;
+  /** Set once the panel says who it is (a presence message). */
+  name: string | null;
+  selecting: boolean;
+};
+
 export class MeetingHub {
-  /** Open WebSockets per meeting id. */
-  private readonly sockets = new Map<string, Set<WebSocket>>();
+  /** Open WebSockets per meeting id, with who is behind each. */
+  private readonly sockets = new Map<string, Map<WebSocket, Panel>>();
   /** The latest capture status per meeting id, for panels that connect later. */
   private readonly captureStatuses = new Map<string, CaptureStatus>();
 
-  join(meetingId: string, socket: WebSocket) {
-    let set = this.sockets.get(meetingId);
-    if (!set) {
-      set = new Set();
-      this.sockets.set(meetingId, set);
+  join(meetingId: string, socket: WebSocket, { isOwner }: { isOwner: boolean }) {
+    let panels = this.sockets.get(meetingId);
+    if (!panels) {
+      panels = new Map();
+      this.sockets.set(meetingId, panels);
     }
-    set.add(socket);
+    panels.set(socket, { id: randomUUID(), isOwner, name: null, selecting: false });
     socket.on("close", () => {
-      set.delete(socket);
-      if (set.size === 0) this.sockets.delete(meetingId);
+      const named = panels.get(socket)?.name !== null;
+      panels.delete(socket);
+      if (panels.size === 0) this.sockets.delete(meetingId);
+      else if (named) this.broadcastPresence(meetingId);
     });
+  }
+
+  /** Everyone who has said who they are, owner first. */
+  presence(meetingId: string): PresenceView[] {
+    const people: PresenceView[] = [];
+    for (const panel of this.sockets.get(meetingId)?.values() ?? []) {
+      if (panel.name !== null) {
+        people.push({
+          id: panel.id,
+          name: panel.name,
+          selecting: panel.selecting,
+          isOwner: panel.isOwner,
+        });
+      }
+    }
+    return people.sort((a, b) => Number(b.isOwner) - Number(a.isOwner));
+  }
+
+  /** A panel told us its name and whether it is selecting lines. */
+  setPresence(meetingId: string, socket: WebSocket, name: string, selecting: boolean) {
+    const panel = this.sockets.get(meetingId)?.get(socket);
+    if (!panel || (panel.name === name && panel.selecting === selecting)) return;
+    panel.name = name;
+    panel.selecting = selecting;
+    this.broadcastPresence(meetingId);
+  }
+
+  private broadcastPresence(meetingId: string) {
+    this.broadcast(meetingId, { type: "presence", people: this.presence(meetingId) });
+  }
+
+  /** Disconnects everyone but the owner (when sharing stops or the meeting ends). */
+  closeGuests(meetingId: string) {
+    for (const [socket, panel] of this.sockets.get(meetingId) ?? []) {
+      // 4403: an application close code meaning "no longer allowed".
+      if (!panel.isOwner) socket.close(4403, "Sharing has ended");
+    }
   }
 
   panelCount(meetingId: string): number {
@@ -62,7 +115,7 @@ export class MeetingHub {
   }
 
   broadcast(meetingId: string, message: ServerMessage) {
-    for (const socket of this.sockets.get(meetingId) ?? []) this.send(socket, message);
+    for (const socket of this.sockets.get(meetingId)?.keys() ?? []) this.send(socket, message);
   }
 
   captureStatus(meetingId: string): CaptureStatus {

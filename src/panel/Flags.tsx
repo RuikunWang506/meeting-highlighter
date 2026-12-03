@@ -147,9 +147,35 @@ const STATUS_TEXT: Record<FlagView["status"], string> = {
   failed: "Failed",
 };
 
+/** The current time, updated every second while `active` (for countdowns). */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/** Saves text as a file through the browser's download. */
+function download(text: string, fileName: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function FlagCard({ flag }: { flag: FlagView }) {
   const [copied, setCopied] = useState(false);
   const style = KIND_STYLE[flag.kind];
+  const waiting = flag.status === "queued" && flag.waitingUntilMs !== null;
+  const now = useNow(waiting);
+  const status = waiting
+    ? `Listening ${Math.max(0, Math.ceil(((flag.waitingUntilMs ?? 0) - now) / 1000))} s more for the rest of the request…`
+    : STATUS_TEXT[flag.status];
 
   async function copy() {
     if (!flag.result) return;
@@ -166,15 +192,26 @@ function FlagCard({ flag }: { flag: FlagView }) {
         <span>
           {formatTime(flag.windowStartSec)}–{formatTime(flag.windowEndSec)}
         </span>
-        {STATUS_TEXT[flag.status] && (
+        {status && (
           <span className={flag.status === "failed" ? "text-red-700" : "animate-pulse"}>
-            {STATUS_TEXT[flag.status]}
+            {status}
           </span>
         )}
         {flag.result && (
-          <button type="button" onClick={copy} className="ml-auto text-slate-600 underline">
-            {copied ? "Copied" : "Copy"}
-          </button>
+          <span className="ml-auto flex gap-3">
+            <button type="button" onClick={copy} className="text-slate-600 underline">
+              {copied ? "Copied" : "Copy"}
+            </button>
+            {flag.kind === "do" && flag.status === "done" && (
+              <button
+                type="button"
+                onClick={() => download(flag.result ?? "", `draft-${flag.id.slice(0, 8)}.md`)}
+                className="text-slate-600 underline"
+              >
+                Download
+              </button>
+            )}
+          </span>
         )}
       </div>
       {flag.note && <p className="mt-1 text-sm italic text-slate-700">“{flag.note}”</p>}
@@ -196,10 +233,24 @@ function FlagCard({ flag }: { flag: FlagView }) {
   );
 }
 
-/** All flags, newest first. */
-export function FlagList({ flags }: { flags: FlagView[] }) {
+/** The running summary, folded away until opened. */
+function Summary({ text }: { text: string | null }) {
+  return (
+    <details className="border-b border-slate-200 bg-white px-4 py-2 text-sm">
+      <summary className="cursor-pointer font-semibold text-slate-700">Meeting summary</summary>
+      <div className="mt-2 whitespace-pre-wrap text-slate-700">
+        {text ??
+          "The summary appears after a few minutes of the meeting, and updates every ~3 minutes."}
+      </div>
+    </details>
+  );
+}
+
+/** The summary, then all flags, newest first. */
+export function FlagList({ flags, summary }: { flags: FlagView[]; summary: string | null }) {
   return (
     <aside className="flex min-h-0 flex-col border-slate-200 bg-slate-50 lg:w-[28rem] lg:border-l">
+      <Summary text={summary} />
       <h2 className="border-b border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">
         Flags{" "}
         {flags.length > 0 && <span className="font-normal text-slate-500">({flags.length})</span>}

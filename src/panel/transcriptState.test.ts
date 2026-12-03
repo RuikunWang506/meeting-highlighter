@@ -30,11 +30,14 @@ const snapshot: ServerMessage = {
     startedAtMs: 0,
     spendCents: 0,
     spendCapCents: 500,
+    shareUrl: null,
+    runningSummary: null,
   },
   utterances: [final("a", 1)],
   capture: { state: "live" },
   isOwner: true,
   flags: [],
+  presence: [],
 };
 
 const partial = (key: string, text: string, startSec = 5): ServerMessage => ({
@@ -118,6 +121,7 @@ describe("transcript state", () => {
       latencyFirstTokenMs: null,
       costCents: null,
       createdAtMs: 0,
+      waitingUntilMs: null,
     };
     let state = apply([
       snapshot,
@@ -137,5 +141,10 @@ describe("transcript state", () => {
     expect(apply([{ type: "flag_refused", message: "Spend cap" }], state).flagRefused).toBe(
       "Spend cap",
     );
+  });
+
+  it("keeps the list of people in the meeting", () => {
+    const people = [{ id: "p1", name: "Ana", selecting: true, isOwner: false }];
+    expect(apply([snapshot, { type: "presence", people }]).presence).toEqual(people);
   });
 });

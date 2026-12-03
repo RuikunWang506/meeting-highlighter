@@ -237,7 +237,65 @@ cleared after flagging. Found and fixed: shift-click extended a text selection i
 - Do flags already run (with Opus and the 30 s after), but start right away; M4 adds the wait for the 30 s
   after the flag and the draft view.
 
-## Next: M4
+## M4: the rest of the MVP (3 Dec 2026)
 
-Do drafts (wait for the 30 s after, copy and download), the running summary, the Share link through an
-ngrok tunnel, presence, the consent message and the end-of-meeting recap.
+**What works**
+
+- **Do drafts**: a Do flag waits 30 s (the panel counts down "Listening … s more") so Claude also gets the
+  rest of the request, then runs on the Do model with the 30 s after the flag. Ending the meeting runs waiting
+  Do flags at once. Drafts can be copied or downloaded as `.md`.
+- **Running summary** (`src/server/summary.ts`): every ~3 minutes for live meetings, from the lines since the
+  last update only (`meetings.summary_until_id`, migration `0002`), on the summary model, counted toward the
+  spend cap. Shown in the panel ("Meeting summary"), sent with every flag, updated once more at the end.
+- **Share** (`src/server/tunnel.ts`): `POST /meetings/:id/share` starts `ngrok http <panel port> --log stdout
+  --log-format json --inspect=false` (one tunnel for all shared meetings) and reads the public URL from its
+  log; `DELETE` turns it off and stops ngrok once no meeting is shared. Clear messages for a missing ngrok or
+  authtoken.
+- **Guest access**: guests need the token *and* a shared meeting. Stopping sharing or ending the meeting
+  disconnects them (close code 4403) and refuses them from then on. The owner check now also requires a
+  localhost `Host` header, on top of the loopback address and no `X-Forwarded-For`.
+- **Vite hardening for the tunnel**: `server.fs.allow` limited to `src/` and `node_modules/` (plus
+  `data/`, `recordings/`, `*.sqlite*` and `.env*` denied); ngrok host names allowed. Checked with curl: the
+  database file and `package.json` give 403, an unknown host gives 403, an ngrok host is served, and a tunnel
+  request to an owner route through the Vite proxy gives 403.
+- **Presence**: each panel sends its name and whether it is selecting lines; everyone sees who is here, with a
+  dot for people picking lines.
+- **Shared flags**: everyone in the meeting sees every flag and answer live (from M3).
+- **Consent message**: while capture is live, the owner gets a one-click message to paste into the meeting chat.
+- **Recap** (`src/server/recap.ts`): `GET /meetings/:id/recap` (Markdown; `?download=1` as a file). Ending the
+  meeting stops capture, closes sharing, runs waiting flags, updates the summary, waits for running flags (up to
+  2 minutes) and writes `recordings/<meeting id>.recap.md`. The panel shows "Open recap" / "Download recap".
+- **Retention**: meetings older than `TRANSCRIPT_RETENTION_DAYS` (default 30) are deleted with their lines,
+  flags, recording and recap, on start and daily.
+- `pnpm check` passes: 96 Vitest tests (new: tunnel with a fake ngrok, share and guest access, presence, Do
+  wait, summary, recap, retention, host check).
+
+**Tried in the browser (fake AI, a fake ngrok script, the fake capture helper)**: Share showed the link and
+"Stop sharing"; presence showed "Host (host)"; a Do flag counted down, and End meeting ran it at once, closed
+the tunnel, showed the recap links and wrote the recap file with the final summary; the consent banner showed
+while transcribing. Fixed: the share link box pushed the header buttons onto a second line.
+
+**Pending (owner)**
+
+- **A real Share test.** It needs your ngrok account (`ngrok config add-authtoken <token>` once), and it makes
+  the panel reachable from the internet while sharing is on, so it is yours to run. `pnpm dev`, open a meeting,
+  click Share, open the link on your phone (not on wifi), check you can flag but see no capture or End buttons,
+  then Stop sharing and check the phone is disconnected. On ngrok's free plan, visitors first see an ngrok
+  warning page; they click through once.
+- A real Claude call (from M3) and the live capture test (from M2).
+
+**Decisions and notes**
+
+- One tunnel serves every shared meeting; each link carries its meeting's token, and only shared meetings
+  accept guests.
+- In development the tunnel points at Vite (the panel), which proxies the API and WebSocket to Fastify and
+  passes `Host` and `X-Forwarded-For` through unchanged; in production at Fastify, which serves only
+  `dist/panel`.
+- The rate-limit key behind the tunnel is the real address from `X-Forwarded-For` plus the display name.
+- The recap is built from the database on request, so it is never out of date; the file is a copy for keeping.
+
+## Next: M5 (parts that are neither public nor irreversible)
+
+Toward open source: a local Ollama option for fully private use, the first source adapters tested with
+fixtures, and the web search switch. Signing, notarizing, a public README/release and making the repo public
+are the owner's to do.

@@ -22,6 +22,20 @@ export type MeetingView = {
   /** AI spend so far and the cap, in US cents. New flags are refused at the cap. */
   spendCents: number;
   spendCapCents: number;
+  /** The share link (through the tunnel) while sharing is on, else null. */
+  shareUrl: string | null;
+  /** A short summary of the meeting so far, updated every few minutes. */
+  runningSummary: string | null;
+};
+
+/** Someone with the panel open. */
+export type PresenceView = {
+  /** One per open panel (a person with two tabs shows twice). */
+  id: string;
+  name: string;
+  /** They are picking lines to flag right now. */
+  selecting: boolean;
+  isOwner: boolean;
 };
 
 /** A stored (final) transcript line. */
@@ -85,6 +99,11 @@ export type FlagView = {
   latencyFirstTokenMs: number | null;
   costCents: number | null;
   createdAtMs: number;
+  /**
+   * Do flags wait for the next 30 s of the meeting (the request often goes on)
+   * before they run: until this time, in ms since 1970. Null when not waiting.
+   */
+  waitingUntilMs: number | null;
 };
 
 export type ServerMessage =
@@ -97,6 +116,7 @@ export type ServerMessage =
       /** True for the meeting owner on this computer, who may start and stop capture. */
       isOwner: boolean;
       flags: FlagView[];
+      presence: PresenceView[];
     }
   | { type: "utterance"; utterance: UtteranceView }
   | { type: "utterance_partial"; line: PartialView }
@@ -111,7 +131,9 @@ export type ServerMessage =
   /** More answer text for a running flag: append it to the flag's result. */
   | { type: "answer_token"; flagId: string; text: string }
   /** A create_flag from this panel was refused (rate limit, spend cap, no lines…). */
-  | { type: "flag_refused"; message: string };
+  | { type: "flag_refused"; message: string }
+  /** Who has the panel open. Sent whenever someone joins, leaves or changes. */
+  | { type: "presence"; people: PresenceView[] };
 
 /** What a panel sends to create a flag. */
 export const createFlagSchema = z.object({
@@ -134,6 +156,12 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     latenciesMs: z.array(z.number().finite()).max(500),
   }),
   createFlagSchema,
+  // Your name and whether you are picking lines, shown to everyone.
+  z.object({
+    type: z.literal("presence"),
+    display_name: z.string().trim().min(1).max(40),
+    selecting: z.boolean(),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -154,6 +182,11 @@ export type CreateMeetingResponse = {
   panelPath: string;
   /** The full panel link to open in a browser. */
   panelUrl: string;
+};
+
+export type ShareResponse = {
+  /** The link to give the other participants, or null after sharing was turned off. */
+  shareUrl: string | null;
 };
 
 export type LatencyResponse = {
