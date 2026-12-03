@@ -1,22 +1,34 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import pg from "pg";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { migrate } from "drizzle-orm/libsql/migrator";
 import * as schema from "./schema.js";
 
-export function createDb(databaseUrl: string) {
-  const pool = new pg.Pool({
-    connectionString: databaseUrl,
-    // Fail fast instead of hanging when Postgres is down.
-    connectionTimeoutMillis: 3000,
-  });
-  // If Postgres restarts, idle connections emit "error". Without a listener,
-  // Node treats that as an uncaught error and the whole server crashes.
-  // The pool drops the broken connection and opens a new one on the next query.
-  pool.on("error", (error) => {
-    console.error("Postgres connection lost:", error.message);
-  });
-  const db = drizzle(pool, { schema });
-  return { db, pool };
+// The drizzle/ folder at the repo root, found relative to this file so it
+// works from any working directory.
+const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../../drizzle", import.meta.url));
+
+/**
+ * Open the SQLite database (creating the file and folder if needed) and apply
+ * any pending migrations. Pass ":memory:" for a throwaway database in tests.
+ */
+export async function openDb(path: string) {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const client = createClient({ url: path === ":memory:" ? ":memory:" : `file:${path}` });
+
+  // WAL lets the server read while another process (e.g. `pnpm replay`) writes.
+  // busy_timeout makes a writer wait up to 5 s for the other one instead of failing.
+  // foreign_keys makes ON DELETE CASCADE work (SQLite has it off by default).
+  if (path !== ":memory:") await client.execute("PRAGMA journal_mode = WAL");
+  await client.execute("PRAGMA busy_timeout = 5000");
+  await client.execute("PRAGMA foreign_keys = ON");
+
+  const db = drizzle(client, { schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  return { db, client };
 }
 
-// ReturnType<...> names the type of whatever createDb returns.
-export type Db = ReturnType<typeof createDb>["db"];
+// Awaited<ReturnType<...>> names the type that openDb's promise resolves to.
+export type Db = Awaited<ReturnType<typeof openDb>>["db"];

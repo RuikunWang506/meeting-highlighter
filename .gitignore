@@ -7,6 +7,12 @@ coverage/
 *.log
 .DS_Store
 
+# Local data: the SQLite database and meeting recordings hold real transcripts.
+data/
+recordings/
+*.sqlite
+*.sqlite-*
+
 # Saved Recall webhook payloads contain real meeting transcripts, so they stay local.
 # Only fixtures/sample/ (a small synthetic fixture for tests) is committed.
 # Note: this must be "fixtures/*", not "fixtures/". Git can't re-include a folder

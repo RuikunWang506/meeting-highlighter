@@ -1,20 +1,18 @@
-// Applies the SQL migrations in drizzle/ to the database.
+// Applies the SQL migrations in drizzle/ to the SQLite database.
 // Run with: pnpm db:migrate
-// (We use drizzle-orm's migrator instead of `drizzle-kit migrate`, which exits
-// with code 1 and no message on this setup even when migrations succeed.)
-import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { DEFAULT_DATABASE_URL, loadDotEnv } from "../settings.js";
-import { createDb } from "./client.js";
+// The server and `pnpm replay` also do this on start, so this is only needed
+// to migrate without starting anything.
+import { DEFAULT_DATABASE_PATH, loadDotEnv } from "../settings.js";
+import { openDb } from "./client.js";
 
 loadDotEnv();
-const { db, pool } = createDb(process.env.DATABASE_URL || DEFAULT_DATABASE_URL);
+const path = process.env.DATABASE_PATH || DEFAULT_DATABASE_PATH;
 
 try {
-  await migrate(db, { migrationsFolder: "drizzle" });
-  console.log("Migrations applied.");
+  const { client } = await openDb(path);
+  client.close();
+  console.log(`Migrations applied to ${path}.`);
 } catch (error) {
   console.error("Migration failed:", error);
   process.exitCode = 1;
-} finally {
-  await pool.end();
 }

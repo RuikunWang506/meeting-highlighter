@@ -3,7 +3,7 @@
 
 // "as const" keeps the exact strings, so we can build types and DB enums from
 // one list instead of repeating them.
-export const MEETING_STATUSES = ["created", "joining", "live", "ended", "failed"] as const;
+export const MEETING_STATUSES = ["created", "live", "ended"] as const;
 export const FLAG_KINDS = ["answer", "do"] as const;
 export const FLAG_STATUSES = ["queued", "running", "done", "failed"] as const;
 

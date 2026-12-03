@@ -1,0 +1,10 @@
+{"source":"mac","sourceKey":"others-1","speaker":"Others","text":"So for the public","startSec":0.8,"endSec":2.0,"isFinal":false}
+{"source":"mac","sourceKey":"others-1","speaker":"Others","text":"So for the public API, what's the current rate limit per key?","startSec":0.8,"endSec":4.6,"isFinal":true}
+{"source":"mac","sourceKey":"me-1","speaker":"Me","text":"I think it's","startSec":5.2,"endSec":6.0,"isFinal":false}
+{"source":"mac","sourceKey":"me-1","speaker":"Me","text":"I think it's 120 requests per minute, but that was before the last change.","startSec":5.2,"endSec":10.4,"isFinal":true}
+{"source":"mac","sourceKey":"me-1","speaker":"Me","text":"I think it's 120 requests per minute, but that was before the last change.","startSec":5.2,"endSec":10.4,"isFinal":true}
+{"source":"mac","sourceKey":"others-2","speaker":"Others","text":"Can you check what the docs say about the burst limit?","startSec":11.0,"endSec":14.2,"isFinal":true}
+{"source":"mac","sourceKey":"others-3","speaker":"Others","text":"Also, can someone draft","startSec":15.0,"endSec":17.0,"isFinal":false}
+{"source":"mac","sourceKey":"others-3","speaker":"Others","text":"Also, can someone draft a ticket to raise the limit for enterprise keys and add a Retry-After header?","startSec":15.0,"endSec":21.5,"isFinal":true}
+{"source":"mac","sourceKey":"me-2","speaker":"Me","text":"Sure, I'll write that up after the call.","startSec":22.3,"endSec":24.8,"isFinal":true}
+{"source":"mac","sourceKey":"others-4","speaker":"Others","text":"Great, let's move on to the deploy schedule.","startSec":25.6,"endSec":28.4,"isFinal":true}

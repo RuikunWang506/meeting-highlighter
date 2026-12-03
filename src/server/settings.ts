@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-// Default matches docker-compose.yml, so DATABASE_URL is optional locally.
-export const DEFAULT_DATABASE_URL = "postgres://meeting:meeting@localhost:5433/meeting_highlighter";
+// The SQLite database file, in the app's data folder. Created on first start.
+export const DEFAULT_DATABASE_PATH = "data/meeting-highlighter.sqlite";
 
 // In .env, "KEY=" gives an empty string. Treat that the same as "not set".
 const optionalString = z
@@ -38,7 +38,10 @@ const settingsSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   // z.coerce turns the string "3000" from the environment into a number.
   PORT: z.coerce.number().int().positive().default(3000),
-  DATABASE_URL: optionalString.transform((v) => v ?? DEFAULT_DATABASE_URL),
+  DATABASE_PATH: optionalString.transform((v) => v ?? DEFAULT_DATABASE_PATH),
+  // Every live meeting's transcript lines are also written to
+  // <RECORDINGS_DIR>/<meeting id>.jsonl, so it can be replayed later.
+  RECORDINGS_DIR: optionalString.transform((v) => v ?? "recordings"),
 
   // AI provider. Empty AI_BASE_URL means the Anthropic API.
   AI_BASE_URL: optionalString.pipe(z.url().optional()),
@@ -47,11 +50,6 @@ const settingsSchema = z.object({
   AI_MODEL_DO: optionalString.transform((v) => v ?? "claude-opus-5-5"),
   AI_MODEL_SUMMARY: optionalString.transform((v) => v ?? "claude-haiku-5-5"),
   AI_PRICES: aiPricesSchema,
-
-  // Recall.ai. Optional until M1, when the bot is first created.
-  RECALL_API_KEY: optionalString,
-  RECALL_REGION: optionalString,
-  RECALL_WEBHOOK_SECRET: optionalString,
 
   DEFAULT_SPEND_CAP_CENTS: z.coerce.number().int().positive().default(500),
   TRANSCRIPT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),

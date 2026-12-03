@@ -17,7 +17,6 @@ export default defineConfig({
     proxy: {
       "/health": server,
       "/meetings": server,
-      "/webhooks": server,
       // The panel's WebSocket (M2): /m/:id/ws
       "^/m/[^/]+/ws": { target: server, ws: true },
     },

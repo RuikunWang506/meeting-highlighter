@@ -1,78 +1,86 @@
-import {
-  bigint,
-  doublePrecision,
-  index,
-  integer,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uuid,
-} from "drizzle-orm/pg-core";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { TRANSCRIPT_SOURCES } from "../../shared/transcript.js";
 import { FLAG_KINDS, FLAG_STATUSES, MEETING_STATUSES } from "../../shared/types.js";
 
-// Transcript times (start_ts, end_ts, window_*_ts) are seconds since the bot
-// started recording, as floats. They make "the last 30 s" easy to compute and
-// replays independent of the wall clock. Revisit in M1 against Recall's payload.
+// Notes on SQLite:
+// - Times in the transcript (start_sec, end_sec, window_*_sec) are seconds since
+//   the meeting started, stored as REAL (a float).
+// - Dates (started_at, created_at) are stored as milliseconds since 1970 in an
+//   INTEGER. mode: "timestamp_ms" makes Drizzle give us JavaScript Date objects.
+// - SQLite has no enum type. { enum: [...] } only narrows the TypeScript type;
+//   zod checks values before they reach the database.
 
-export const meetingStatus = pgEnum("meeting_status", MEETING_STATUSES);
-export const flagKind = pgEnum("flag_kind", FLAG_KINDS);
-export const flagStatus = pgEnum("flag_status", FLAG_STATUSES);
+// Current time in ms, computed by SQLite, as the column default.
+const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
 
-export const meetings = pgTable("meetings", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  meetingUrl: text("meeting_url").notNull(),
-  recallBotId: text("recall_bot_id").unique(),
+export const meetings = sqliteTable("meetings", {
+  // $defaultFn runs in JavaScript when Drizzle inserts a row without an id.
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => randomUUID()),
+  title: text("title"),
+  status: text("status", { enum: MEETING_STATUSES }).notNull().default("created"),
   panelToken: text("panel_token").notNull(),
-  status: meetingStatus("status").notNull().default("created"),
+  shareUrl: text("share_url"),
   projectContext: text("project_context"),
   runningSummary: text("running_summary"),
-  // Float, because one flag can cost a fraction of a cent.
-  spendCents: doublePrecision("spend_cents").notNull().default(0),
+  // A float, because one flag can cost a fraction of a cent.
+  spendCents: real("spend_cents").notNull().default(0),
   spendCapCents: integer("spend_cap_cents").notNull().default(500),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  endedAt: timestamp("ended_at", { withTimezone: true }),
+  startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull().default(nowMs),
+  endedAt: integer("ended_at", { mode: "timestamp_ms" }),
 });
 
-export const utterances = pgTable(
+export const utterances = sqliteTable(
   "utterances",
   {
-    // mode: "number" returns a JS number instead of a string. Safe up to 2^53.
-    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-    meetingId: uuid("meeting_id")
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    meetingId: text("meeting_id")
       .notNull()
       .references(() => meetings.id, { onDelete: "cascade" }),
-    // Unique, so a repeated webhook delivery can't insert the same line twice.
-    recallUtteranceKey: text("recall_utterance_key").notNull().unique(),
+    source: text("source", { enum: TRANSCRIPT_SOURCES }).notNull(),
+    sourceKey: text("source_key").notNull(),
     speaker: text("speaker").notNull(),
     text: text("text").notNull(),
-    startTs: doublePrecision("start_ts").notNull(),
-    endTs: doublePrecision("end_ts").notNull(),
+    startSec: real("start_sec").notNull(),
+    endSec: real("end_sec").notNull(),
   },
-  (table) => [index("utterances_meeting_time_idx").on(table.meetingId, table.startTs)],
+  (table) => [
+    // A line with the same key in the same meeting is stored only once.
+    uniqueIndex("utterances_meeting_source_key_idx").on(table.meetingId, table.sourceKey),
+    index("utterances_meeting_time_idx").on(table.meetingId, table.startSec),
+  ],
 );
 
-export const flags = pgTable(
+export const flags = sqliteTable(
   "flags",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    meetingId: uuid("meeting_id")
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => randomUUID()),
+    meetingId: text("meeting_id")
       .notNull()
       .references(() => meetings.id, { onDelete: "cascade" }),
-    utteranceIds: bigint("utterance_ids", { mode: "number" }).array().notNull().default([]),
-    windowStartTs: doublePrecision("window_start_ts"),
-    windowEndTs: doublePrecision("window_end_ts"),
+    // Stored as JSON text, e.g. "[12,13,14]". $type tells TypeScript what's inside.
+    utteranceIds: text("utterance_ids", { mode: "json" })
+      .$type<number[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    windowStartSec: real("window_start_sec"),
+    windowEndSec: real("window_end_sec"),
     createdBy: text("created_by").notNull(),
-    kind: flagKind("kind").notNull(),
+    kind: text("kind", { enum: FLAG_KINDS }).notNull(),
     note: text("note"),
-    status: flagStatus("status").notNull().default("queued"),
+    status: text("status", { enum: FLAG_STATUSES }).notNull().default("queued"),
     result: text("result"),
     model: text("model"),
     tokensIn: integer("tokens_in"),
     tokensOut: integer("tokens_out"),
     cachedTokens: integer("cached_tokens"),
     latencyFirstTokenMs: integer("latency_first_token_ms"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(nowMs),
   },
   (table) => [
     index("flags_meeting_created_idx").on(table.meetingId, table.createdAt),

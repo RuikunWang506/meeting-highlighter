@@ -17,5 +17,7 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"]
+  "include": ["src", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"],
+  // The parked Recall source isn't type-checked until it's revived in M5.
+  "exclude": ["src/server/sources/recall"]
 }

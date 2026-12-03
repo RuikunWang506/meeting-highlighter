@@ -1,145 +1,227 @@
 # Meeting Highlighter (working title)
 
-People in a live remote meeting flag moments in the transcript and tag them
-**Answer** (a question for AI) or **Do** (a hands-on task). Each flag goes to
-Claude with the surrounding context, and the result streams back to everyone
-while the meeting is still going.
+**Live highlight-to-agent for any meeting.** While a meeting is running, people flag moments in the live
+transcript and tag them **Answer** (a question for AI) or **Do** (a task). Each flag goes to Claude with the
+surrounding context, and the result streams back to everyone while the meeting is still going.
 
-Repo location: `~/code/meeting-highlighter`
+The product is the **highlight-to-agent layer**: the live panel, flags, and the Claude answers and drafts.
+Getting the transcript is a pluggable input, not the product. Capture stays minimal and is built on existing
+open-source pieces and the operating system's own APIs. We don't compete with full meeting recorders
+(Meetily and others) on recording, transcription or summaries.
+
+Repo location: `~/code/meeting-highlighter`. Planned to be open source later (MIT licence at release).
+
+## Direction change (3 Dec 2026)
+
+- Before: a Recall.ai bot joined the call. Now: **local capture on the user's own computer**, so there's no
+  third-party meeting service and it works with any meeting app (Zoom, Teams, Meet, Slack huddles, Webex).
+- Transcript sources sit behind one interface. Recall, a self-hosted bot (Attendee or Vexa) and Zoom RTMS become
+  optional adapters later. The unfinished Recall code in `src/server/recall/` and `docs/recall-notes.md` are
+  kept for that adapter. Don't delete them, and don't wire them in now.
+- **SQLite replaces Postgres**, so end users can install it without Docker.
 
 ## Success criteria for the MVP
 
-- Answer flags: first answer text appears in the panel **under 3 seconds** after the flag (median), measured and logged.
-- A transcript line appears in the panel within about 2 seconds of being spoken.
-- Works on Zoom, Google Meet and Teams through the same code path.
-- A full meeting can be replayed locally from saved webhook payloads, with no real call and no Recall cost.
+- A transcript line appears in the panel within about 2 seconds of being spoken (median), measured and logged.
+- Answer flags: first answer text appears **under 3 seconds** after the flag (median), measured and logged.
+- Works the same with Zoom, Teams, Google Meet and Slack huddles on the dev Mac, because it captures audio, not
+  the meeting app.
+- A full meeting can be replayed from a saved transcript file, with no live audio and no cost.
+- A new user on a Mac can install and run it without Docker or a database server.
 
 ## MVP scope
 
-1. A bot joins a Zoom / Google Meet / Teams call and streams the transcript to our server.
-2. A web panel shows the live transcript. Anyone with the meeting's secret link can flag moments and tag them Answer or Do. Everyone sees each other's flags live.
+1. A **Mac capture helper** records system audio (the other people) and the microphone (you), transcribes both on
+   the device, and streams transcript lines to the server.
+2. A web panel shows the live transcript. You flag moments and tag them Answer or Do. With **Share**, other
+   participants open a secret link and can flag too. Everyone sees each other's flags live.
 3. **Flagging has to be fast during a live call:**
    - One tap: **"Flag the last 30 s"** as Answer or Do (keyboard: `A` / `D`). This is the main way to flag.
    - Precise mode: select specific lines. Auto-scroll pauses while someone is selecting.
    - Optional note on any flag ("what's the current rate limit?").
 4. **Answer** flags go to Claude right away, and the answer streams into the panel.
-5. **Do** flags produce a *draft* (code, spec, doc, ticket text) that people can copy or download. In the MVP, Do never changes anything outside this app.
+5. **Do** flags produce a *draft* (code, spec, doc, ticket text) that people can copy or download. In the MVP, Do
+   never changes anything outside this app.
 6. When the meeting ends: a recap of every flag, with its answer or draft and its status.
 
-Not in the MVP: native Zoom App or Meet add-on, user accounts, multiple organizations, actions on outside systems, hosting.
+Not in the MVP: Windows or Linux capture, a packaged desktop installer, meeting bots, native in-meeting apps,
+user accounts, actions on outside systems.
 
 ## Stack (decided)
 
 | Layer | Choice | Why |
 |---|---|---|
-| Language | **TypeScript** everywhere | One language for server, panel and the later Zoom App / Meet add-on (both are web apps with JavaScript SDKs). |
-| Runtime | Node.js 24 or newer. The dev Mac has Node 25. Set `"engines": { "node": ">=24" }`, and use Node 24 LTS when hosting. | Long-running server holding many open connections. |
-| Repo layout | **One package** (pnpm): `src/server`, `src/panel`, `src/shared` | Simpler than a monorepo. Shared types imported directly. Split later only if needed. |
-| Server | **Fastify** + `@fastify/websocket` | Fast, mature, simple long-lived connections. |
+| Language | **TypeScript** for server and panel; **Swift** for the Mac capture helper only | One language for the app. Swift is the direct route to macOS audio and speech APIs. |
+| Runtime | Node.js 24 or newer. The dev Mac has Node 25. Keep `"engines": { "node": ">=24" }`. | |
+| Repo layout | One pnpm package: `src/server`, `src/panel`, `src/shared`, plus `capture/mac` (Swift package) | |
+| Server | **Fastify** + `@fastify/websocket` | |
 | Live updates | **WebSockets** | Two-way: transcript and answer tokens go out, flags and presence come in. |
-| Database | **PostgreSQL** (Docker Compose locally) + **Drizzle ORM** / drizzle-kit migrations | Typed SQL, light. |
-| Background work | **In-process**, with `p-limit` for concurrency | No queue service for the MVP. Flag status lives in Postgres. On startup, flags left `queued` or `running` are picked up again. |
-| Panel | **React + Vite + Tailwind** | Vite dev server proxies to Fastify in dev. Fastify serves the built panel otherwise. |
-| Validation | **zod** | Settings, webhook payloads, API inputs, WebSocket messages. |
-| AI | `@anthropic-ai/sdk` with streaming and prompt caching | See "Models" below. |
-| Meeting data | **Recall.ai** Meeting Bot API | One API for Zoom, Meet, Teams and Webex, with real-time transcript events. |
-| Tests / lint | **Vitest**, **Biome** | Fast, one tool each. |
-| Local tunnel | **ngrok** | So Recall can reach the local webhook. |
+| Database | **SQLite** (file in the app's data folder) + **Drizzle ORM** with drizzle-kit migrations | No Docker or database server for users. Drizzle keeps a Postgres option open for a hosted version. |
+| Background work | In-process, with `p-limit` for concurrency | Flag status lives in the database. On startup, flags left `queued` or `running` are picked up again. |
+| Panel | **React + Vite + Tailwind** | |
+| Validation | **zod** | Settings, transcript lines from any source, API inputs, WebSocket messages. |
+| AI | `@anthropic-ai/sdk` with streaming and prompt caching, provider configurable (see below) | |
+| Mac capture | Swift CLI helper, macOS 26+: **ScreenCaptureKit** for system audio, **AVAudioEngine** for the mic, Apple's on-device **SpeechAnalyzer / SpeechTranscriber** for transcription | On-device, free, no model download, low latency. System audio and mic are separate streams, so we get "Others" and "Me" as speakers for free. |
+| Sharing the panel | A tunnel (ngrok is installed) started from the app when the user clicks Share | Other participants need no install. |
+| Tests / lint | **Vitest**, **Biome**; `swift test` for the helper | |
+| Packaging (later) | Decide in M5: Tauri or Electron shell around server + panel + helper, signed and notarized | Not needed to prove the product. |
 
-## Models
+## Transcript sources
 
-- **Answer**: `claude-sonnet-5-5`. Fast enough for the 3-second target and strong at reasoning.
-- **Do**: `claude-opus-5-5`. Slower, better drafts. A draft taking a minute is fine.
-- **Running meeting summary**: `claude-haiku-5-5`, updated every ~3 minutes from new final lines only. Cheap and fast.
-- Put the system prompt and the meeting's `project_context` first, and mark them for **prompt caching**. That cuts cost and time to first token on every later flag.
-- Web search for Answer flags is off in the MVP. Add it behind a per-meeting switch in M5.
+Every source turns audio or meeting data into the same transcript lines and nothing else.
 
-### AI provider is configurable
+```ts
+// src/shared/transcript.ts
+type TranscriptLine = {
+  source: "mac" | "replay" | "recall" | "attendee" | "zoom_rtms";
+  sourceKey: string;        // unique per line within a meeting, for dedupe
+  speaker: string;          // "Me", "Others", or a name when the source knows it
+  text: string;
+  startSec: number;         // seconds since the meeting started
+  endSec: number;
+  isFinal: boolean;         // partial lines update the live view only and are never stored
+};
+```
 
-All AI calls go through one module (`src/server/ai.ts`) that uses `@anthropic-ai/sdk` with settings from `.env`:
+- The server accepts lines from a source through one ingest path (`src/server/ingest.ts`): validate with zod,
+  store final lines (dedupe on `sourceKey`), broadcast to panels.
+- **mac**: the server spawns `capture/mac`'s binary as a child process. The helper prints one JSON line per
+  transcript event on stdout and logs to stderr. The server starts and stops it with the meeting.
+- **replay**: `pnpm replay <file>` feeds a saved transcript (JSON lines) at real speed, or faster with
+  `--speed 4`. Every live meeting also writes its lines to `recordings/<meeting>.jsonl` (git-ignored) so it can
+  be replayed.
+- Later adapters (M5+): recall (code in `src/server/recall/`, notes in `docs/recall-notes.md`), attendee,
+  zoom_rtms. Each one maps its own events to `TranscriptLine`.
+
+### Mac capture helper (`capture/mac`)
+
+- Swift package that builds a CLI, `mh-capture`. Flags: `--meeting-id`, `--locale` (default `en-US`),
+  `--no-mic`, `--no-system`.
+- First, look for maintained open-source macOS system-audio capture code under MIT or Apache-2.0 (for example the
+  capture parts of Meetily) and reuse it where it saves real work. Note what was reused and its licence in
+  `capture/mac/README.md`. Otherwise write the small ScreenCaptureKit + AVAudioEngine code directly.
+- Two pipelines: system audio → transcriber → speaker "Others"; mic → transcriber → speaker "Me".
+- Permissions: Screen & System Audio Recording (for system audio), Microphone, and Speech Recognition if the API
+  asks. On a missing permission, print a clear JSON error line naming the permission and where to grant it, then
+  exit with a non-zero code. The server shows that message in the panel.
+- Check the current Apple documentation for SpeechAnalyzer and ScreenCaptureKit audio before writing code. Don't
+  rely on memory for these APIs.
+- Echo: when the user isn't on headphones, the mic also hears the speakers. Detect near-duplicate lines from both
+  streams within a couple of seconds and keep the system-audio one. Recommend headphones in the panel.
+
+## AI provider is configurable
+
+All AI calls go through `src/server/ai.ts`, which uses `@anthropic-ai/sdk` with settings from `.env`:
 
 - `AI_BASE_URL`: empty for Anthropic, or `https://api.deepseek.com/anthropic` for DeepSeek's Anthropic-compatible API
 - `AI_API_KEY`
-- `AI_MODEL_ANSWER`, `AI_MODEL_DO`, `AI_MODEL_SUMMARY`: Claude model names by default. DeepSeek maps `claude-opus*` to `deepseek-v4-pro` and other `claude*` names to `deepseek-flash`, or you can use its own model names.
-- `AI_PRICES`: per-million-token prices for input, cached input and output for each model, used for the spend cap. Prices differ by provider, and DeepSeek's can change by time of day.
+- `AI_MODEL_ANSWER`, `AI_MODEL_DO`, `AI_MODEL_SUMMARY`: defaults `claude-sonnet-5-5`, `claude-opus-5-5`,
+  `claude-haiku-5-5`
+- `AI_PRICES`: per-million-token prices for input, cached input and output for each model, used for the spend cap
 
-Differences to handle when the provider is DeepSeek (check its current Anthropic API compatibility page before relying on this):
-- `cache_control` is ignored, but DeepSeek caches repeated prompt beginnings automatically, so keep the stable parts first anyway. Cached tokens show up in `cache_read_input_tokens`.
-- Turn thinking off for Answer flags to keep the first token fast.
-- Read token usage from the final `message_delta` event when streaming.
-- Anthropic's own web search tool isn't available there. If web search is added later, use the provider's own search tool.
-
-Keep code provider-neutral: no Anthropic-only features in the MVP path.
+Put the system prompt and the meeting's `project_context` first and mark them for prompt caching. On DeepSeek,
+`cache_control` is ignored but repeated prompt beginnings are cached automatically; turn thinking off for Answer
+flags; read usage from the final `message_delta`. Keep code provider-neutral in the MVP path. A local Ollama option
+comes in M5 for fully private use.
 
 ## Architecture
 
 ```
-Meeting (Zoom/Meet/Teams)
-   └─ Recall.ai bot ── transcript webhook ──▶ POST /webhooks/recall
-                                               │ verify signature, dedupe, store
-                                               ▼
-                                            Postgres ──▶ WebSocket ──▶ Panel (browser)
-                                               ▲                         │ flag (last 30 s or selected lines)
-                                               │                         ▼
-                       Claude API ◀── in-process worker ◀── create_flag over WebSocket
-                           │
-                           └─ streamed tokens ──▶ WebSocket ──▶ Panel
+Your Mac
+  mh-capture (Swift) ── JSON lines on stdout ──▶ ingest ──▶ SQLite
+    system audio → "Others"                         │
+    mic          → "Me"                             ▼
+                                               WebSocket ──▶ Panel (you, on localhost)
+  replay file ───────────────────────────────▶ ingest      └─▶ Panel (others, through the Share tunnel)
+                                                                   │ flag (last 30 s or selected lines)
+                                                                   ▼
+                      Claude API ◀── in-process worker ◀── create_flag over WebSocket
+                          └─ streamed tokens ──▶ WebSocket ──▶ every panel
 ```
-
-Development without a real meeting: `pnpm replay <fixture>` posts saved webhook payloads to the local server at real speed (or faster with `--speed 4`).
 
 ## Data model
 
-- `meetings`: id, meeting_url, recall_bot_id, panel_token (random secret), status, project_context, running_summary, spend_cents, spend_cap_cents, created_at, ended_at
-- `utterances`: id, meeting_id, recall_utterance_key (unique, for dedupe), speaker, text, start_ts, end_ts
-- `flags`: id, meeting_id, utterance_ids[], window_start_ts, window_end_ts, created_by (display name), kind (`answer` | `do`), note, status (`queued` | `running` | `done` | `failed`), result, model, tokens_in, tokens_out, cached_tokens, latency_first_token_ms, created_at
+- `meetings`: id, title, status, panel_token (random secret), share_url, project_context, running_summary,
+  spend_cents (real), spend_cap_cents, started_at, ended_at
+- `utterances`: id, meeting_id, source, source_key (unique per meeting), speaker, text, start_sec, end_sec
+- `flags`: id, meeting_id, utterance_ids (JSON array), window_start_sec, window_end_sec, created_by (display
+  name), kind (`answer` | `do`), note, status (`queued` | `running` | `done` | `failed`), result, model,
+  tokens_in, tokens_out, cached_tokens, latency_first_token_ms, created_at
 
-Only final transcript lines are stored. Partial lines go to panels for the live view and are never saved.
+Times are seconds since the meeting started.
 
 ## HTTP endpoints
 
-- `POST /meetings` with a meeting URL, optional project context and optional spend cap. Creates the Recall bot and returns the panel link `/m/:id?t=<panel_token>`.
-- `POST /webhooks/recall` receives real-time events.
-- `POST /meetings/:id/end` removes the bot and writes the recap.
-- `GET /meetings/:id/recap` returns the recap as Markdown.
+- `POST /meetings` with an optional title, project context and spend cap. Creates the meeting and returns the panel
+  link `/m/:id?t=<panel_token>`. It does not start capture.
+- `POST /meetings/:id/capture/start` and `/stop`: start or stop the Mac helper for that meeting.
+- `POST /meetings/:id/share` and `DELETE /meetings/:id/share`: open or close the tunnel and return the share link.
+- `POST /meetings/:id/end`: stop capture, close sharing, write the recap.
+- `GET /meetings/:id/recap`: the recap as Markdown.
 - `GET /health`
 
 ## WebSocket (`/m/:id/ws?t=<panel_token>`, message types in `src/shared`)
 
-- Server to panel: `utterance`, `utterance_partial`, `flag_created`, `flag_status`, `answer_token`, `presence`, `error`
-- Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name }, `presence` { display_name, selecting }
+- Server to panel: `utterance`, `utterance_partial`, `flag_created`, `flag_status`, `answer_token`, `presence`,
+  `capture_status`, `error`
+- Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name },
+  `presence` { display_name, selecting }
+
+Only the meeting owner on localhost may start or stop capture, share or end the meeting. People using the share
+link can view and flag only.
 
 ## What Claude receives for each flag
 
 - The flagged lines with speakers. For `last_30s`, the final lines in that time window.
 - About 2 minutes of transcript before the flag (and, for Do, up to 30 s after it, so the full request is captured).
-- The running summary.
+- The running summary, updated every ~3 minutes from new final lines only.
 - The meeting's `project_context`: repo, goals, glossary.
-- An instruction for the kind. Answer means a short, direct answer that says when it is unsure or when the transcript doesn't contain enough to answer. Do means a complete draft plus the assumptions it made.
+- An instruction for the kind. Answer means a short, direct answer that says when it is unsure or when the
+  transcript doesn't contain enough to answer. Do means a complete draft plus the assumptions it made.
 
 Only flagged parts go to Claude, never the whole transcript on every line.
 
-## Safety and cost
+## Safety, privacy and cost
 
-- The panel link carries a random `panel_token`. Requests without it are rejected. Anyone with the link can flag, so treat the link like a meeting password.
+- **Audio never leaves the computer.** Transcription is on-device. Only flagged text and its context go to the AI
+  provider.
+- Raw audio is not saved. Transcripts stay in the local SQLite file and `recordings/`. A setting deletes them
+  after 30 days.
+- **Consent:** nothing in the meeting shows that it is being transcribed, so the panel shows a clear "Transcribing"
+  state and, when capture starts, a one-click message the user can paste into the meeting chat to tell everyone.
+- The share link carries a random `panel_token`. Requests without it are rejected. Treat the link like a meeting
+  password, and close the tunnel when the meeting ends.
 - Rate limit: at most 10 flags per participant per minute and 3 Claude calls running at once per meeting.
-- Per-meeting spend cap (default $5). Count spend from token usage. Once the cap is reached, new flags are refused with a clear message.
-- Verify the signature on every Recall webhook request. Ignore events already stored (dedupe on `recall_utterance_key`).
-- The bot's display name says it transcribes, and it announces itself when it joins. Participants may be in places that require everyone's consent.
-- Transcripts are deleted 30 days after a meeting ends (setting). Don't keep audio or video recordings unless a later feature needs them.
-- Secrets (`RECALL_API_KEY`, `RECALL_WEBHOOK_SECRET`, `AI_API_KEY`, `DATABASE_URL`) live in `.env` only. Commit `.env.example`, never `.env`.
+- Per-meeting spend cap (default $5), counted from token usage. Once reached, new flags are refused with a clear
+  message.
+- Secrets (`AI_API_KEY`, and later any adapter keys) live in `.env` only. Commit `.env.example`, never `.env`.
+  `recordings/`, `fixtures/` (except `fixtures/sample/`) and the SQLite file are git-ignored.
 
 ## Milestones
 
-- **M0**: Skeleton. pnpm package, TypeScript config, zod-validated settings, Docker Compose Postgres, Drizzle schema + first migration, Fastify with `/health`, Vite panel shell served through the dev proxy, Vitest + Biome passing, README with setup steps.
-- **M1**: Recall bot joins a real test call. The webhook stores final lines and **saves every raw payload to `fixtures/`**. Add `pnpm replay`. From here on, develop mostly against replays.
-- **M2**: Live transcript panel over WebSocket, with partial lines, speaker names and auto-scroll.
-- **M3**: Answer flags end to end: last-30-s and line selection, streamed answers, latency logging, prompt caching, rate limit and spend cap.
-- **M4**: Do drafts, running summary, presence, shared flags and the end-of-meeting recap.
-- **M5** (later): post answers into the meeting chat through the bot, `/ai` chat command, web search switch, push Do drafts to GitHub as pull requests after approval, native Zoom/Meet panel, hosting (Fly.io + Neon).
+- **M0** (done, `8d77a18`): skeleton with Fastify, Vite panel, Drizzle, `/health`, settings, tests.
+- **M1: new foundation.** Switch Postgres to SQLite (remove Docker Compose and `pg`), update the schema to the data
+  model above with a new first migration, add `TranscriptLine` and the ingest path, `pnpm replay`, and a synthetic
+  sample in `fixtures/sample/`. Tests for ingest, dedupe and replay. Move the unfinished Recall code from
+  `src/server/recall/` to `src/server/sources/recall/` unchanged, exclude it from the build and tests until M5,
+  and commit it so it isn't lost.
+- **M2: live transcript.** The Mac capture helper (`capture/mac`) with both pipelines and the permission errors, the
+  server spawning it, and the panel showing the live transcript (partials, speakers, auto-scroll). Measure
+  speech-to-panel latency in a real call on the dev Mac.
+- **M3: Answer flags end to end.** Last-30-s and line selection, streamed answers, latency logging, prompt caching,
+  rate limit and spend cap.
+- **M4: the rest of the MVP.** Do drafts, running summary, Share link through the tunnel, presence, shared flags,
+  consent message, and the end-of-meeting recap.
+- **M5 (later, toward open source):** packaged Mac app (signed, notarized), Windows capture, local Ollama option,
+  source adapters (Recall, Attendee or Vexa, Zoom RTMS), web search switch, pushing Do drafts to GitHub after
+  approval, public README and release.
 
 ## How to work in this repo
 
-- Before coding against Recall, check the current Recall.ai docs for: API version and region base URL, how to set real-time endpoints on bot creation, transcript event names and payload shape, which transcription provider gives the lowest latency, webhook signature verification, speaker names, and the send-chat-message endpoint. Don't rely on memory for these.
-- Keep each milestone small, with tests. End each milestone with a short note in `docs/progress.md`: what works, how to try it, what's next.
-- The owner is newer to TypeScript. Keep code plain and readable, and explain non-obvious TypeScript patterns in short comments.
+- Before using any outside API (Apple's audio and speech APIs, Anthropic, a tunnel), check its current
+  documentation. Don't rely on memory.
+- Keep each milestone small, with tests. End each milestone with a short note in `docs/progress.md`: what works, how
+  to try it, what's next.
+- Commit at the end of each milestone, staging files by name (never `git add -A`).
+- The owner is newer to TypeScript and Swift. Keep code plain and readable, and explain non-obvious patterns in
+  short comments.

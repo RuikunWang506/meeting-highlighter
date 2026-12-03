@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DATABASE_URL, loadSettings } from "./settings.js";
+import { DEFAULT_DATABASE_PATH, loadSettings } from "./settings.js";
 
 describe("loadSettings", () => {
   it("applies defaults when only the API key is set", () => {
     const settings = loadSettings({ AI_API_KEY: "test-key" });
     expect(settings.PORT).toBe(3000);
-    expect(settings.DATABASE_URL).toBe(DEFAULT_DATABASE_URL);
+    expect(settings.DATABASE_PATH).toBe(DEFAULT_DATABASE_PATH);
+    expect(settings.RECORDINGS_DIR).toBe("recordings");
     expect(settings.AI_MODEL_ANSWER).toBe("claude-sonnet-5-5");
     expect(settings.AI_MODEL_DO).toBe("claude-opus-5-5");
     expect(settings.AI_MODEL_SUMMARY).toBe("claude-haiku-5-5");
@@ -17,12 +18,10 @@ describe("loadSettings", () => {
     const settings = loadSettings({
       AI_API_KEY: "test-key",
       AI_BASE_URL: "",
-      RECALL_API_KEY: "",
-      DATABASE_URL: "",
+      DATABASE_PATH: "",
     });
     expect(settings.AI_BASE_URL).toBeUndefined();
-    expect(settings.RECALL_API_KEY).toBeUndefined();
-    expect(settings.DATABASE_URL).toBe(DEFAULT_DATABASE_URL);
+    expect(settings.DATABASE_PATH).toBe(DEFAULT_DATABASE_PATH);
   });
 
   it("parses numbers and AI_PRICES JSON", () => {

@@ -1,53 +1,50 @@
-CREATE TYPE "public"."flag_kind" AS ENUM('answer', 'do');--> statement-breakpoint
-CREATE TYPE "public"."flag_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
-CREATE TYPE "public"."meeting_status" AS ENUM('created', 'joining', 'live', 'ended', 'failed');--> statement-breakpoint
-CREATE TABLE "flags" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"meeting_id" uuid NOT NULL,
-	"utterance_ids" bigint[] DEFAULT '{}' NOT NULL,
-	"window_start_ts" double precision,
-	"window_end_ts" double precision,
-	"created_by" text NOT NULL,
-	"kind" "flag_kind" NOT NULL,
-	"note" text,
-	"status" "flag_status" DEFAULT 'queued' NOT NULL,
-	"result" text,
-	"model" text,
-	"tokens_in" integer,
-	"tokens_out" integer,
-	"cached_tokens" integer,
-	"latency_first_token_ms" integer,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+CREATE TABLE `flags` (
+	`id` text PRIMARY KEY NOT NULL,
+	`meeting_id` text NOT NULL,
+	`utterance_ids` text DEFAULT '[]' NOT NULL,
+	`window_start_sec` real,
+	`window_end_sec` real,
+	`created_by` text NOT NULL,
+	`kind` text NOT NULL,
+	`note` text,
+	`status` text DEFAULT 'queued' NOT NULL,
+	`result` text,
+	`model` text,
+	`tokens_in` integer,
+	`tokens_out` integer,
+	`cached_tokens` integer,
+	`latency_first_token_ms` integer,
+	`created_at` integer DEFAULT (cast(unixepoch('subsec') * 1000 as integer)) NOT NULL,
+	FOREIGN KEY (`meeting_id`) REFERENCES `meetings`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE TABLE "meetings" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"meeting_url" text NOT NULL,
-	"recall_bot_id" text,
-	"panel_token" text NOT NULL,
-	"status" "meeting_status" DEFAULT 'created' NOT NULL,
-	"project_context" text,
-	"running_summary" text,
-	"spend_cents" double precision DEFAULT 0 NOT NULL,
-	"spend_cap_cents" integer DEFAULT 500 NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"ended_at" timestamp with time zone,
-	CONSTRAINT "meetings_recall_bot_id_unique" UNIQUE("recall_bot_id")
+CREATE INDEX `flags_meeting_created_idx` ON `flags` (`meeting_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `flags_status_idx` ON `flags` (`status`);--> statement-breakpoint
+CREATE TABLE `meetings` (
+	`id` text PRIMARY KEY NOT NULL,
+	`title` text,
+	`status` text DEFAULT 'created' NOT NULL,
+	`panel_token` text NOT NULL,
+	`share_url` text,
+	`project_context` text,
+	`running_summary` text,
+	`spend_cents` real DEFAULT 0 NOT NULL,
+	`spend_cap_cents` integer DEFAULT 500 NOT NULL,
+	`started_at` integer DEFAULT (cast(unixepoch('subsec') * 1000 as integer)) NOT NULL,
+	`ended_at` integer
 );
 --> statement-breakpoint
-CREATE TABLE "utterances" (
-	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "utterances_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
-	"meeting_id" uuid NOT NULL,
-	"recall_utterance_key" text NOT NULL,
-	"speaker" text NOT NULL,
-	"text" text NOT NULL,
-	"start_ts" double precision NOT NULL,
-	"end_ts" double precision NOT NULL,
-	CONSTRAINT "utterances_recall_utterance_key_unique" UNIQUE("recall_utterance_key")
+CREATE TABLE `utterances` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`meeting_id` text NOT NULL,
+	`source` text NOT NULL,
+	`source_key` text NOT NULL,
+	`speaker` text NOT NULL,
+	`text` text NOT NULL,
+	`start_sec` real NOT NULL,
+	`end_sec` real NOT NULL,
+	FOREIGN KEY (`meeting_id`) REFERENCES `meetings`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-ALTER TABLE "flags" ADD CONSTRAINT "flags_meeting_id_meetings_id_fk" FOREIGN KEY ("meeting_id") REFERENCES "public"."meetings"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "utterances" ADD CONSTRAINT "utterances_meeting_id_meetings_id_fk" FOREIGN KEY ("meeting_id") REFERENCES "public"."meetings"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "flags_meeting_created_idx" ON "flags" USING btree ("meeting_id","created_at");--> statement-breakpoint
-CREATE INDEX "flags_status_idx" ON "flags" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "utterances_meeting_time_idx" ON "utterances" USING btree ("meeting_id","start_ts");
+CREATE UNIQUE INDEX `utterances_meeting_source_key_idx` ON `utterances` (`meeting_id`,`source_key`);--> statement-breakpoint
+CREATE INDEX `utterances_meeting_time_idx` ON `utterances` (`meeting_id`,`start_sec`);
