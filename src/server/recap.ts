@@ -68,6 +68,7 @@ export function buildRecap(meeting: Meeting, flagRows: Flag[], lines: Utterance[
     if (flag.note) out.push(`**Note:** ${flag.note}`);
     if (flag.result) out.push(flag.result.trim());
     if (flag.error) out.push(`**Failed:** ${flag.error}`);
+    if (flag.githubUrl) out.push(`**Sent to GitHub:** ${flag.githubUrl}`);
   });
 
   return `${out.join("\n\n")}\n`;

@@ -86,6 +86,7 @@ export function toFlagView(flag: Flag, streamingText?: string, waitingUntilMs?: 
     costCents: flag.costCents,
     createdAtMs: flag.createdAt.getTime(),
     waitingUntilMs: waitingUntilMs ?? null,
+    githubUrl: flag.githubUrl,
   };
 }
 
@@ -264,6 +265,17 @@ export class FlagService {
       .where(eq(flagsTable.meetingId, meetingId))
       .orderBy(asc(flagsTable.createdAt));
     return rows.map((flag) => this.view(flag));
+  }
+
+  /** Records the GitHub page an approved Do draft was sent to, and tells every panel. */
+  async markSentToGitHub(flagId: string, githubUrl: string): Promise<void> {
+    const [flag] = await this.db
+      .update(flagsTable)
+      .set({ githubUrl })
+      .where(eq(flagsTable.id, flagId))
+      .returning();
+    if (flag)
+      this.options.hub.broadcast(flag.meetingId, { type: "flag_status", flag: this.view(flag) });
   }
 
   /** The flag as panels see it, with what only memory knows (streamed text, waiting time). */

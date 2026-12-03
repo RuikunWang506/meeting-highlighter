@@ -16,6 +16,15 @@ describe("loadSettings", () => {
     expect(loadSettings({ AI_API_KEY: "k", AI_WEB_SEARCH: "true" }).AI_WEB_SEARCH).toBe(true);
   });
 
+  it("checks the GitHub repo name", () => {
+    const base = { AI_PROVIDER: "fake", GITHUB_TOKEN: "t" };
+    expect(loadSettings({ ...base, GITHUB_REPO: "me/notes" }).GITHUB_REPO).toBe("me/notes");
+    expect(loadSettings({ ...base, GITHUB_REPO: "" }).GITHUB_REPO).toBeUndefined();
+    expect(() => loadSettings({ ...base, GITHUB_REPO: "https://github.com/me/notes" })).toThrow(
+      /GITHUB_REPO: must look like owner\/name/,
+    );
+  });
+
   it("treats empty values from .env as not set", () => {
     const settings = loadSettings({
       AI_API_KEY: "test-key",

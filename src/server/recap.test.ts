@@ -52,6 +52,7 @@ async function meetingWithFlags() {
       createdBy: "Ben",
       status: "failed",
       error: "The AI account has no credit left.",
+      githubUrl: "https://github.com/me/notes/issues/7",
       createdAt: new Date("2026-12-03T10:02:00Z"),
     },
   ]);
@@ -75,6 +76,7 @@ describe("recap", () => {
     expect(recap).toContain("120 requests per minute.");
     expect(recap).toContain("### 2. Do · by Ben · failed");
     expect(recap).toContain("**Failed:** The AI account has no credit left.");
+    expect(recap).toContain("**Sent to GitHub:** https://github.com/me/notes/issues/7");
   });
 });
 

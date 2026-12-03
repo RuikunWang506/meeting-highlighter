@@ -104,6 +104,8 @@ export type FlagView = {
    * before they run: until this time, in ms since 1970. Null when not waiting.
    */
   waitingUntilMs: number | null;
+  /** The GitHub issue or pull request this Do draft was sent to, once the owner sent it. */
+  githubUrl: string | null;
 };
 
 export type ServerMessage =
@@ -117,6 +119,8 @@ export type ServerMessage =
       isOwner: boolean;
       flags: FlagView[];
       presence: PresenceView[];
+      /** "owner/name" when Do drafts can be sent to GitHub (owner only; null for guests). */
+      githubRepo: string | null;
     }
   | { type: "utterance"; utterance: UtteranceView }
   | { type: "utterance_partial"; line: PartialView }

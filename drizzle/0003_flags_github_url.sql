@@ -1,0 +1,1 @@
+ALTER TABLE `flags` ADD `github_url` text;

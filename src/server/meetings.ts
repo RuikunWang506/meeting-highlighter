@@ -7,7 +7,7 @@
 //   right now. They can watch and flag only. Stopping sharing (or ending the
 //   meeting) disconnects them and refuses them from then on.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -19,8 +19,9 @@ import {
 } from "../shared/messages.js";
 import { CaptureBusyError, type CaptureController } from "./capture.js";
 import type { Db } from "./db/client.js";
-import { type Meeting, meetings, utterances } from "./db/schema.js";
+import { flags as flagsTable, type Meeting, meetings, utterances } from "./db/schema.js";
 import type { FlagService } from "./flags.js";
+import { buildDraftPost, type GitHubClient, GitHubError } from "./github.js";
 import type { Ingest } from "./ingest.js";
 import type { LatencyLog } from "./latency.js";
 import { type MeetingHub, toMeetingView, toUtteranceView } from "./live.js";
@@ -41,6 +42,8 @@ export type MeetingRoutesOptions = {
   summary?: SummaryService;
   /** Folder to write <meeting id>.recap.md into when a meeting ends (none: don't write). */
   recapDir?: string;
+  /** Sends approved Do drafts to GitHub (GITHUB_TOKEN and GITHUB_REPO set). */
+  github?: GitHubClient;
   /** Where the panel is served, e.g. http://localhost:5173 in development. */
   panelUrl: string;
   defaultSpendCapCents: number;
@@ -97,6 +100,8 @@ function requestToken(request: FastifyRequest): string | undefined {
   const query = request.query as { t?: unknown } | undefined;
   return typeof query?.t === "string" ? query.t : undefined;
 }
+
+const githubBodySchema = z.object({ target: z.enum(["issue", "pr"]) });
 
 const linesBodySchema = z.union([z.unknown(), z.array(z.unknown()).max(1000)]);
 
@@ -298,6 +303,53 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     return { results };
   });
 
+  // The owner approved sending a finished Do draft to GitHub, as an issue or a
+  // draft pull request. Each draft is sent at most once.
+  const sendingToGitHub = new Set<string>();
+  app.post("/meetings/:id/flags/:flagId/github", async (request, reply) => {
+    const meeting = await authorize(request, reply, { ownerOnly: true });
+    if (!meeting) return;
+    if (!options.github) {
+      return reply
+        .code(400)
+        .send({ error: "Set GITHUB_TOKEN and GITHUB_REPO to send drafts to GitHub" });
+    }
+    const parsed = githubBodySchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "target must be issue or pr" });
+    const { flagId } = request.params as { flagId: string };
+    const [flag] = await db
+      .select()
+      .from(flagsTable)
+      .where(and(eq(flagsTable.id, flagId), eq(flagsTable.meetingId, meeting.id)));
+    if (!flag) return reply.code(404).send({ error: "Flag not found" });
+    if (flag.kind !== "do" || flag.status !== "done" || !flag.result) {
+      return reply.code(409).send({ error: "Only a finished Do draft can be sent" });
+    }
+    if (flag.githubUrl || sendingToGitHub.has(flag.id)) {
+      return reply.code(409).send({ error: "This draft was already sent", url: flag.githubUrl });
+    }
+    sendingToGitHub.add(flag.id);
+    try {
+      const lines = flag.utteranceIds.length
+        ? await db
+            .select()
+            .from(utterances)
+            .where(inArray(utterances.id, flag.utteranceIds))
+            .orderBy(asc(utterances.startSec))
+        : [];
+      const post = buildDraftPost(meeting, flag, lines);
+      const url = await options.github.send(parsed.data.target, post);
+      await flags.markSentToGitHub(flag.id, url);
+      app.log.info(`Sent the draft of flag ${flag.id} to GitHub: ${url}`);
+      return { url };
+    } catch (error) {
+      if (error instanceof GitHubError) return reply.code(502).send({ error: error.message });
+      throw error;
+    } finally {
+      sendingToGitHub.delete(flag.id);
+    }
+  });
+
   app.get("/meetings/:id/latency", async (request, reply) => {
     const meeting = await authorize(request, reply, { ownerOnly: true });
     if (!meeting) return;
@@ -363,6 +415,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       isOwner,
       flags: await flags.list(meeting.id),
       presence: hub.presence(meeting.id),
+      githubRepo: isOwner ? (options.github?.repo ?? null) : null,
     });
   });
 }

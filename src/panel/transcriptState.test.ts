@@ -38,6 +38,7 @@ const snapshot: ServerMessage = {
   isOwner: true,
   flags: [],
   presence: [],
+  githubRepo: null,
 };
 
 const partial = (key: string, text: string, startSec = 5): ServerMessage => ({
@@ -122,6 +123,7 @@ describe("transcript state", () => {
       costCents: null,
       createdAtMs: 0,
       waitingUntilMs: null,
+      githubUrl: null,
     };
     let state = apply([
       snapshot,

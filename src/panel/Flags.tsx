@@ -168,7 +168,89 @@ function download(text: string, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
-function FlagCard({ flag }: { flag: FlagView }) {
+/** Where an approved draft goes; set for the owner when GitHub is configured. */
+export type GitHubSend = {
+  repo: string;
+  /** Sends the draft; resolves with an error message, or null when it worked. */
+  send: (flagId: string, target: "issue" | "pr") => Promise<string | null>;
+};
+
+/**
+ * "Send to GitHub" for a finished Do draft: pick issue or pull request, then
+ * confirm. Nothing is sent before the second click.
+ */
+function SendToGitHub({ flag, github }: { flag: FlagView; github: GitHubSend | null }) {
+  const [choice, setChoice] = useState<"issue" | "pr" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (flag.githubUrl) {
+    return (
+      <p className="mt-2 text-xs text-slate-600">
+        Sent to GitHub:{" "}
+        <a href={flag.githubUrl} target="_blank" rel="noreferrer" className="underline">
+          {flag.githubUrl.replace("https://github.com/", "")}
+        </a>
+      </p>
+    );
+  }
+  if (!github) return null;
+
+  async function confirm() {
+    if (!choice || !github) return;
+    setBusy(true);
+    setError(await github.send(flag.id, choice));
+    setBusy(false);
+    setChoice(null);
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+      {choice === null ? (
+        <>
+          <span>Send to GitHub ({github.repo}):</span>
+          <button type="button" onClick={() => setChoice("issue")} className="underline">
+            as an issue
+          </button>
+          <button type="button" onClick={() => setChoice("pr")} className="underline">
+            as a draft pull request
+          </button>
+        </>
+      ) : (
+        <>
+          <span>
+            {choice === "issue"
+              ? `Create an issue in ${github.repo} with this draft?`
+              : `Commit this draft to a new branch in ${github.repo} and open a draft pull request?`}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={confirm}
+            className="rounded bg-slate-800 px-2 py-0.5 font-medium text-white disabled:opacity-50"
+          >
+            {busy ? "Sending…" : "Send"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setChoice(null)}
+            className="underline"
+          >
+            Cancel
+          </button>
+        </>
+      )}
+      {error && (
+        <p className="basis-full text-red-700" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function FlagCard({ flag, github }: { flag: FlagView; github: GitHubSend | null }) {
   const [copied, setCopied] = useState(false);
   const style = KIND_STYLE[flag.kind];
   const waiting = flag.status === "queued" && flag.waitingUntilMs !== null;
@@ -221,6 +303,7 @@ function FlagCard({ flag }: { flag: FlagView }) {
         </div>
       )}
       {flag.error && <p className="mt-2 text-sm text-red-700">{flag.error}</p>}
+      {flag.kind === "do" && flag.status === "done" && <SendToGitHub flag={flag} github={github} />}
       {flag.status === "done" && (
         <p className="mt-2 text-xs text-slate-400">
           {flag.model}
@@ -247,7 +330,13 @@ function Summary({ text }: { text: string | null }) {
 }
 
 /** The summary, then all flags, newest first. */
-export function FlagList({ flags, summary }: { flags: FlagView[]; summary: string | null }) {
+export function FlagList(props: {
+  flags: FlagView[];
+  summary: string | null;
+  /** Null for guests, or when GitHub isn't set up. */
+  github: GitHubSend | null;
+}) {
+  const { flags, summary, github } = props;
   return (
     <aside className="flex min-h-0 flex-col border-slate-200 bg-slate-50 lg:w-[28rem] lg:border-l">
       <Summary text={summary} />
@@ -263,7 +352,7 @@ export function FlagList({ flags, summary }: { flags: FlagView[]; summary: strin
         ) : (
           <ul className="space-y-3">
             {[...flags].reverse().map((flag) => (
-              <FlagCard key={flag.id} flag={flag} />
+              <FlagCard key={flag.id} flag={flag} github={github} />
             ))}
           </ul>
         )}

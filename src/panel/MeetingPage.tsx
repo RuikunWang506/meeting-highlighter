@@ -11,7 +11,7 @@ import {
   ShareControl,
 } from "./MeetingExtras.js";
 import { type Row, rows as toRows } from "./transcriptState.js";
-import { type Connection, ownerAction, useMeeting } from "./useMeeting.js";
+import { type Connection, ownerAction, sendDraftToGitHub, useMeeting } from "./useMeeting.js";
 
 type Props = { meetingId: string; token: string };
 
@@ -168,7 +168,18 @@ export function MeetingPage({ meetingId, token }: Props) {
             </footer>
           )}
         </div>
-        <FlagList flags={state.flags} summary={meeting?.runningSummary ?? null} />
+        <FlagList
+          flags={state.flags}
+          summary={meeting?.runningSummary ?? null}
+          github={
+            isOwner && state.githubRepo
+              ? {
+                  repo: state.githubRepo,
+                  send: (flagId, target) => sendDraftToGitHub(meetingId, token, flagId, target),
+                }
+              : null
+          }
+        />
       </div>
     </div>
   );

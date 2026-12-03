@@ -76,6 +76,16 @@ const settingsFields = z.object({
     .default("false")
     .transform((value) => value === "true"),
 
+  // Sending approved Do drafts to GitHub (both needed). A fine-grained token
+  // with access to this one repo: Issues, Contents and Pull requests read/write.
+  GITHUB_TOKEN: optionalString,
+  GITHUB_REPO: optionalString.pipe(
+    z
+      .string()
+      .regex(/^[\w.-]+\/[\w.-]+$/, "must look like owner/name")
+      .optional(),
+  ),
+
   DEFAULT_SPEND_CAP_CENTS: z.coerce.number().int().positive().default(500),
   TRANSCRIPT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
 });

@@ -5,8 +5,10 @@ import type { CreateMeetingResponse, ServerMessage } from "../shared/messages.js
 import { createFakeAiClient } from "./ai.js";
 import { buildApp } from "./app.js";
 import { CaptureController } from "./capture.js";
-import { openDb } from "./db/client.js";
+import { type Db, openDb } from "./db/client.js";
+import { flags as flagsTable } from "./db/schema.js";
 import { FlagService } from "./flags.js";
+import { GitHubClient } from "./github.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
@@ -22,9 +24,21 @@ let app: Awaited<ReturnType<typeof buildApp>>;
 let capture: CaptureController;
 let flags: FlagService;
 let tunnel: Tunnel;
+let db: Db;
+/** What the fake GitHub API was asked. */
+let githubCalls: string[];
 
 beforeEach(async () => {
-  const { db } = await openDb(":memory:");
+  ({ db } = await openDb(":memory:"));
+  githubCalls = [];
+  const github = new GitHubClient({
+    token: "tok",
+    repo: "me/notes",
+    fetchFn: (async (url: string, init: RequestInit) => {
+      githubCalls.push(`${init.method} ${url}`);
+      return Response.json({ html_url: "https://github.com/me/notes/issues/7" }, { status: 201 });
+    }) as unknown as typeof fetch,
+  });
   const ingest = createIngest(db);
   const hub = new MeetingHub();
   hub.listenTo(ingest);
@@ -57,6 +71,7 @@ beforeEach(async () => {
       latency,
       flags,
       tunnel,
+      github,
       panelUrl: "http://localhost:5173",
       defaultSpendCapCents: 500,
     },
@@ -515,5 +530,70 @@ describe("panel WebSocket", () => {
     expect(recap.body).toContain("### 1. Do");
     expect(recap.body).toContain("fake draft");
     owner.socket.terminate();
+  });
+});
+
+describe("sending a Do draft to GitHub", () => {
+  async function doneDraft(meetingId: string, kind: "do" | "answer" = "do") {
+    const [flag] = await db
+      .insert(flagsTable)
+      .values({ meetingId, kind, createdBy: "Ana", status: "done", result: "# Spec\n\nDetails." })
+      .returning();
+    if (!flag) throw new Error("no flag");
+    return flag;
+  }
+
+  it("sends once, for the owner only, and tells every panel", async () => {
+    const meeting = await createMeeting();
+    const flag = await doneDraft(meeting.id);
+    const { messages } = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    await eventually(() => expect(messages[0]).toMatchObject({ githubRepo: "me/notes" }));
+    const url = `/meetings/${meeting.id}/flags/${flag.id}/github`;
+    const headers = { "x-panel-token": meeting.panelToken };
+
+    const fromTunnel = await app.inject({
+      method: "POST",
+      url,
+      headers: { ...headers, "x-forwarded-for": "203.0.113.9" },
+      payload: { target: "issue" },
+    });
+    expect(fromTunnel.statusCode).toBe(403);
+
+    const sent = await app.inject({ method: "POST", url, headers, payload: { target: "issue" } });
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toEqual({ url: "https://github.com/me/notes/issues/7" });
+    expect(githubCalls).toEqual(["POST https://api.github.com/repos/me/notes/issues"]);
+    await eventually(() =>
+      expect(messages.at(-1)).toMatchObject({
+        type: "flag_status",
+        flag: { id: flag.id, githubUrl: "https://github.com/me/notes/issues/7" },
+      }),
+    );
+
+    const again = await app.inject({ method: "POST", url, headers, payload: { target: "issue" } });
+    expect(again.statusCode).toBe(409);
+    expect(githubCalls).toHaveLength(1);
+  });
+
+  it("refuses answers and unknown targets", async () => {
+    const meeting = await createMeeting();
+    const headers = { "x-panel-token": meeting.panelToken };
+    const answer = await doneDraft(meeting.id, "answer");
+    const refused = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/flags/${answer.id}/github`,
+      headers,
+      payload: { target: "issue" },
+    });
+    expect(refused.statusCode).toBe(409);
+    const draft = await doneDraft(meeting.id);
+    const badTarget = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/flags/${draft.id}/github`,
+      headers,
+      payload: { target: "gist" },
+    });
+    expect(badTarget.statusCode).toBe(400);
+    expect(githubCalls).toEqual([]);
   });
 });

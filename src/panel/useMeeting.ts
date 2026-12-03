@@ -168,3 +168,27 @@ export async function shareAction(
     return { error: "The server can't be reached" };
   }
 }
+
+/** Sends a finished Do draft to GitHub (owner only). Resolves with an error message, or null. */
+export async function sendDraftToGitHub(
+  meetingId: string,
+  token: string,
+  flagId: string,
+  target: "issue" | "pr",
+): Promise<string | null> {
+  try {
+    const response = await fetch(
+      `/meetings/${encodeURIComponent(meetingId)}/flags/${encodeURIComponent(flagId)}/github`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-panel-token": token },
+        body: JSON.stringify({ target }),
+      },
+    );
+    if (response.ok) return null;
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    return body.error ?? `The server said ${response.status}`;
+  } catch {
+    return "The server can't be reached";
+  }
+}

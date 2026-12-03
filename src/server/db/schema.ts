@@ -89,6 +89,8 @@ export const flags = sqliteTable(
     error: text("error"),
     // What this flag cost, from its token usage. Added to the meeting's spend_cents.
     costCents: real("cost_cents"),
+    // Where an approved Do draft went on GitHub (the issue or pull request page).
+    githubUrl: text("github_url"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(nowMs),
   },
   (table) => [

@@ -8,6 +8,7 @@ import { CaptureController } from "./capture.js";
 import { openDb } from "./db/client.js";
 import { meetings } from "./db/schema.js";
 import { FlagService } from "./flags.js";
+import { GitHubClient } from "./github.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
@@ -124,6 +125,11 @@ export async function startServer(
       tunnel,
       summary,
       recapDir: settings.RECORDINGS_DIR,
+      // Only when both are set; otherwise the panel shows no "Send to GitHub".
+      github:
+        settings.GITHUB_TOKEN && settings.GITHUB_REPO
+          ? new GitHubClient({ token: settings.GITHUB_TOKEN, repo: settings.GITHUB_REPO })
+          : undefined,
       panelUrl: panelUrl(settings),
       defaultSpendCapCents: settings.DEFAULT_SPEND_CAP_CENTS,
     },

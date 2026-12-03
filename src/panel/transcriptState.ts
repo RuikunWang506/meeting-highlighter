@@ -25,6 +25,8 @@ export type TranscriptState = {
   flagRefused: string | null;
   /** Who has the panel open. */
   presence: PresenceView[];
+  /** "owner/name" when the owner can send Do drafts to GitHub. */
+  githubRepo: string | null;
 };
 
 export const initialState: TranscriptState = {
@@ -37,6 +39,7 @@ export const initialState: TranscriptState = {
   flags: [],
   flagRefused: null,
   presence: [],
+  githubRepo: null,
 };
 
 /** A row to draw: a final line or a partial one. */
@@ -90,6 +93,7 @@ export function applyMessage(
         partials: {},
         flags: message.flags,
         presence: message.presence,
+        githubRepo: message.githubRepo,
       };
     case "utterance":
       return {
