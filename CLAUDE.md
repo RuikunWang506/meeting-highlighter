@@ -229,9 +229,12 @@ Only flagged parts go to Claude, never the whole transcript on every line.
   rate limit and spend cap.
 - **M4: the rest of the MVP.** Do drafts, running summary, Share link through the tunnel, presence, shared flags,
   consent message, and the end-of-meeting recap.
-- **M5 (later, toward open source):** packaged Mac app (signed, notarized), Windows capture, local Ollama option,
+- **M5 (toward open source):** packaged Mac app (signed, notarized), Windows capture, local Ollama option,
   source adapters (Recall, Attendee or Vexa, Zoom RTMS), web search switch, pushing Do drafts to GitHub after
-  approval, public README and release.
+  approval, public README and release. Done so far: Ollama, web search, the adapters' mapping code
+  (`pnpm bot` for Attendee and Vexa), an unsigned Electron app (`pnpm desktop:package`; Electron was chosen
+  in M5), GitHub drafts, the README and LICENSE. Left: signing and notarizing, Windows capture, and the
+  release itself.
 
 ## How to work in this repo
 

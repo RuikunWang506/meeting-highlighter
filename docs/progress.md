@@ -313,20 +313,70 @@ Only the parts that are neither public nor irreversible.
   webhook route stays parked (it needs a public URL, a Recall account and its secret).
 - `pnpm check` passes: 108 Vitest tests.
 
-**Not done, and why (the owner's call)**
+**Not done in part 1**: packaging, Windows capture, the Attendee/Vexa and Zoom RTMS adapters, pushing Do drafts
+to GitHub, and the public README. All but Windows capture were done in part 2, after the owner agreed to go
+ahead.
 
-- **Packaging** (Tauri or Electron, signed and notarized): the choice of shell is a product decision, and
-  signing/notarizing needs the owner's Apple Developer account.
-- **Windows capture**: needs a Windows machine to build and test.
-- **Attendee/Vexa and Zoom RTMS adapters**: need those accounts or a self-hosted bot to get real event
-  samples; without real samples a mapping would be guesswork.
-- **Pushing Do drafts to GitHub after approval**: writes to outside systems; needs the owner to decide the
-  approval flow and which repo/token.
-- **Public README, release, making the repo public**: public and irreversible.
+## M5, part 2: desktop app, bot adapters, GitHub, README (3 Dec 2026)
+
+**What works**
+
+- **Desktop app (Electron 45, electron-builder 26).** Electron was chosen over Tauri because the server
+  is Node: Electron's main process runs it unchanged (`startServer()` in `src/server/start.ts`, now
+  shared with `pnpm dev`), and Tauri would need Node bundled in separately. `pnpm desktop` runs it from
+  the repo; `pnpm desktop:package` builds `dist/app/mac-arm64/Meeting Highlighter.app` (312 MB) with the
+  capture helper in `Contents/Resources/mh-capture`, the usage descriptions for Microphone, System Audio
+  Recording and Speech Recognition in its Info.plist, and an ad-hoc signature (no Developer ID).
+  Settings, database, recordings and the server log live in `~/Library/Application Support/Meeting
+  Highlighter/`. On first start it writes `settings.env` with `AI_PROVIDER=fake`. The app menu has
+  Open Settings File / Open Data Folder / Open Server Log / Restart. Port 3917, so it doesn't clash with
+  `pnpm dev`. ngrok is found in Homebrew's folders (apps opened from Finder don't get the shell's PATH).
+  **Tried**: the packaged app started, `/health` was up, the panel loaded, a meeting was created, and
+  Quit stopped the server and freed the port.
+- **Meeting-bot adapters**, checked against each service's docs:
+  - `pnpm bot attendee --bot <id>` and `pnpm bot vexa --platform <p> --meeting <code>` poll the bot's
+    transcript every 2 s and send new or changed lines to the running server, so no public URL or
+    webhook is needed. Vexa drafts (`completed: false`) become partial lines. **Tried** against a fake
+    Vexa server: a draft line was replaced by its confirmed text, a line with no speaker came through as
+    "Unknown", and Ctrl+C ended the meeting.
+  - Attendee webhook mapping and signature check are there too (for a later webhook route).
+  - Zoom RTMS: webhook signature and URL-validation answer (both documented exactly), and the mapping of
+    the SDK's `onTranscriptData` callback to lines. Not wired: it needs a Zoom app with RTMS and the
+    `@zoom/rtms` SDK.
+- **Send Do drafts to GitHub.** With `GITHUB_TOKEN` and `GITHUB_REPO`, a finished Do draft shows "Send to
+  GitHub" to the owner: as an issue, or as a draft pull request (the draft committed as
+  `meeting-drafts/<date>-<slug>.md` on a new branch from the default branch; a normal pull request if the
+  plan has no draft PRs). Two clicks (choose, then confirm); owner on localhost only; each draft at most
+  once; the link shows on the flag for everyone and in the recap. GitHub REST API version 2026-03-10.
+  **Tried** in the browser up to the confirm step (nothing sent). The API calls are tested against a fake.
+- **Public README** rewritten for users first (what it is, privacy and consent, install, providers,
+  sources, GitHub), with the developer notes below. `LICENSE` (MIT) added, as planned in CLAUDE.md.
+- `pnpm check` passes: 131 Vitest tests.
+
+**Not done**
+
+- **Windows capture**: can't be built or run on this Mac.
+- **Signing and notarizing** the app: needs the owner's Apple Developer account.
+
+**Decisions and notes**
+
+- Attendee and Vexa are polled rather than called back by webhook: polling works from a laptop with no
+  public URL, which fits the app.
+- Unclear in the docs, and handled both ways or guessed: Attendee's `transcription` is a string in one
+  example and an object in another, and its `timestamp_ms` doesn't say from when; whether a Vexa draft and
+  its confirmation share a `segment_id`; the unit of Zoom RTMS timestamps (`rtmsTimeToSec` guesses by
+  size). Check these against real meetings.
+- `electron` 45 has no install script, so `pnpm desktop` and `pnpm desktop:package` run
+  `pnpm desktop:setup` (Electron's own `install.js`) first to fetch the Electron binary.
 
 ## Still pending for the owner
 
-1. **Push to GitHub**: the M3, M4 and M5 commits are on local `main` but not pushed (see the note in chat).
-2. Live capture test in a real call (M2).
-3. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true` (M5).
+1. **Push to GitHub** if my push is refused again: `git push origin main`.
+2. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the
+   permissions are asked for "Meeting Highlighter" instead of Terminal.
+3. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true`.
 4. A real Share test with your ngrok account (M4).
+5. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
+   fine-grained token on a test repo.
+6. For a public release: an Apple Developer account for signing and notarizing, an app icon, making the
+   repo public and publishing a release. All public or paid, so yours.

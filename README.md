@@ -1,171 +1,210 @@
 # Meeting Highlighter
 
-Flag moments in a live meeting transcript as **Answer** (ask Claude) or **Do**
-(get a draft), and see results stream back during the call. The transcript comes
-from your own Mac (system audio and microphone, transcribed on the device), so it
-works with any meeting app. See `CLAUDE.md` for the full plan and
-`docs/progress.md` for what works today.
+**Flag a moment in a live meeting and get an AI answer or draft while the meeting is still going.**
+
+While a call runs, Meeting Highlighter shows a live transcript. When someone asks something
+nobody knows offhand, or asks for something to be written up, press **A** (Answer) or **D** (Do).
+The last 30 seconds go to the AI with a little context around them, and the answer or draft streams
+into the panel for everyone in the meeting within a few seconds.
+
+- **Works with any meeting app** (Zoom, Teams, Google Meet, Slack huddles, Webex): it listens to
+  your Mac's audio, not to the meeting app. No bot joins the call.
+- **Transcribed on your Mac** with Apple's on-device speech recognition. Audio never leaves the
+  computer and is never saved.
+- **Only what you flag goes to the AI**, never the whole transcript.
+- **Share** a link so the other participants can follow the transcript and flag too, with nothing
+  to install.
+- **Do drafts** (a spec, an email, a ticket, code) can be copied, downloaded, or sent to GitHub as
+  an issue or a draft pull request once you approve them.
+- **Recap** at the end: every flag with its lines, answer or draft, and status, as Markdown.
+
+> **Status: early.** Everything works end to end in tests and with simulated audio and AI. Testing
+> in real meetings has just started. Expect rough edges and please report them.
+
+## How it works
+
+```
+Your Mac
+  system audio (the others) ─┐
+  microphone (you) ──────────┴─ mh-capture: on-device transcription ─▶ local server ─▶ panel
+                                                                          │    ▲
+                                              flag: last 30 s + context ──┘    │ streamed answer
+                                                                          ▼    │
+                                                                     AI provider
+```
+
+The other people's audio appears as **Others** and your microphone as **Me**. A flag sends the
+flagged lines, about 2 minutes before them, the meeting's running summary and its project context
+(which you can fill in when creating the meeting) to the AI provider. **Answer** flags get a short,
+direct answer that says when it isn't sure. **Do** flags wait 30 seconds for the rest of the
+request, then get a complete draft plus the assumptions it made.
+
+## Privacy and consent
+
+- Audio is transcribed on the device and is not recorded. Transcripts stay in a local SQLite file
+  and are deleted after 30 days (configurable).
+- Only flagged text and its context go to the AI provider you choose. For fully private use, run a
+  local model with [Ollama](https://ollama.com): then nothing leaves your computer.
+- Nothing in the meeting shows that it is being transcribed. When capture starts, the panel offers
+  a message to paste into the meeting chat so everyone knows. Check the recording-consent rules
+  where you and the other participants are.
+- A share link carries a random secret. Treat it like a meeting password. It stops working when you
+  stop sharing or end the meeting.
 
 ## Requirements
 
-- Node.js 24 or newer (`node --version`)
-- pnpm (`pnpm --version`)
-- For live capture: macOS 26 or newer and Swift 6.2 (Xcode, or the Command Line
-  Tools: `xcode-select --install`)
+- A Mac with **macOS 26** or newer (for on-device transcription and the system-audio tap).
+- An AI provider: an [Anthropic API key](https://console.anthropic.com) (Claude), any
+  Anthropic-compatible API (for example DeepSeek), or a local model through Ollama. To try the
+  app first, the `fake` provider gives canned answers at no cost.
+- For Share: a free [ngrok](https://ngrok.com) account (`brew install ngrok`, then
+  `ngrok config add-authtoken <token>`).
 
-No Docker or database server: the database is a SQLite file the app creates itself.
+## Install
 
-## Setup
+### Desktop app (build it yourself for now)
 
 ```sh
 pnpm install
-cp .env.example .env        # then fill in AI_API_KEY
+pnpm desktop:package
 ```
 
-No API key (or no credit) yet? Set `AI_PROVIDER=fake` in `.env`: flags then get
-canned answers that quote the flagged lines, with no API call and no cost.
+This builds `dist/app/mac-arm64/Meeting Highlighter.app` (Apple Silicon). It isn't signed with a
+Developer ID or notarized yet, so it runs on the Mac that built it; a copy on another Mac is blocked
+by macOS until a signed release exists. On first start it creates
+its settings file and uses the `fake` provider. Choose **Meeting Highlighter › Open Settings
+File**, set your provider and key, then **Meeting Highlighter › Restart**.
 
-Fully private instead: with [Ollama](https://ollama.com) running, set
-`AI_PROVIDER=ollama` and the three `AI_MODEL_*` to local models (for example
-`llama3.2`). Nothing then leaves your computer, and it costs nothing.
+The first time you start capture, macOS asks for **Microphone** and **System Audio Recording**
+permission (System Settings › Privacy & Security). Its data (database, recordings, logs) lives in
+`~/Library/Application Support/Meeting Highlighter/`.
 
-The database is created at `data/meeting-highlighter.sqlite` on first start
-(set `DATABASE_PATH` in `.env` to use another file). Migrations run on every start.
+### From source
 
-## Run in development
+Needs Node.js 24+, pnpm, and Swift 6.2 (Xcode, or `xcode-select --install`).
 
 ```sh
+pnpm install
+cp .env.example .env     # set AI_PROVIDER and AI_API_KEY (or AI_PROVIDER=fake to try it)
+pnpm capture:build       # builds the Mac capture helper
 pnpm dev
 ```
 
-This starts two processes:
+Open http://localhost:5173, click **New meeting**, then **Start capture**. Here the permissions
+are asked for the app you ran `pnpm dev` from (Terminal, iTerm, VS Code…).
 
-- Fastify API on http://127.0.0.1:3000 (restarts on file changes)
-- Vite panel on http://localhost:5173 (hot reload). It forwards `/health`,
-  `/meetings` and the panel WebSocket to Fastify.
+Use headphones if you can: without them the mic also hears the other people. Most of those echoes
+are filtered out, but not all.
 
-Open http://localhost:5173. It should say "server ok".
-Or check the API directly: `curl localhost:3000/health`.
+## Using it
 
-## Live transcript from your Mac
+- **A** asks about the last 30 seconds and **D** asks for a draft of what was just requested. Or
+  click lines to select them (shift-click for a range), then press A or D. Add an optional note
+  first, for example "what's the current rate limit?".
+- **Share** gives you a link for the other participants. They can watch and flag; only you can
+  start or stop capture, share, or end the meeting.
+- **End meeting** stops capture, closes the link and writes the recap.
+- Limits per meeting: 10 flags per person per minute, 3 AI calls at once, and a spend cap
+  (default $5) counted from token usage. Once it's reached, new flags are refused.
 
-```sh
-pnpm capture:build   # once, and after changing capture/mac
-pnpm dev
-```
+## AI providers
 
-Open http://localhost:5173, click **New meeting**, then **Start capture**. The
-other people in the call (system audio) appear as "Others", you (microphone) as
-"Me". The first time, macOS asks for **System Audio Recording** and
-**Microphone** permission for the app you ran `pnpm dev` from (Terminal, iTerm,
-VS Code…). Details: `capture/mac/README.md`.
+Set in `.env` (or the desktop app's settings file). All variables are listed in
+[`.env.example`](.env.example).
 
-Use headphones if you can: without them the mic also hears the other people.
-Most of those echoes are filtered out, but not all.
+| `AI_PROVIDER` | What it uses |
+|---|---|
+| `anthropic` (default) | Claude through the Anthropic API (`AI_API_KEY`). Defaults: `claude-sonnet-5-5` for answers, `claude-opus-5-5` for drafts, `claude-haiku-5-5` for summaries. With `AI_BASE_URL`, any Anthropic-compatible API (for example `https://api.deepseek.com/anthropic`). |
+| `ollama` | A local Ollama model: private and free. Set `AI_MODEL_ANSWER`, `AI_MODEL_DO` and `AI_MODEL_SUMMARY` to local models (for example `llama3.2`). |
+| `fake` | Canned answers with no API call, for trying the app and for tests. |
 
-Latency (speech to text on screen, per word) shows at the bottom of the panel
-and is logged to `data/latency.jsonl`. `pnpm latency` summarizes the last meeting.
+`AI_WEB_SEARCH=true` lets Answer and Do flags search the web (Anthropic only, at most 3 searches
+per flag, counted in the spend cap).
 
-## Flags: Answer and Do
+## Other transcript sources
 
-In a meeting's panel:
+Mac capture is the default, but the app takes transcript lines from anywhere through one ingest
+path:
 
-- Press **A** (or the Answer button) to ask AI about the last 30 s, or **D** (Do)
-  to have it draft what was asked for. "Last 30 s" ends at the latest thing said.
-- For a precise flag, click lines to select them (shift-click for a range), then
-  press A or D. Esc clears the selection. Auto-scroll pauses while lines are selected.
-- Add an optional note first (Enter in the note field flags as Answer).
+- **Replay** a saved transcript, with no audio and no cost: `pnpm replay fixtures/sample/standup.jsonl --speed 4`.
+  Every live meeting is saved as `recordings/<meeting id>.jsonl` and can be replayed the same way.
+- **Meeting bots** that join the call for you: `pnpm bot attendee --bot <bot id>`
+  ([Attendee](https://attendee.dev)) or `pnpm bot vexa --platform google_meet --meeting <code>`
+  ([Vexa](https://vexa.ai)). Both can be self-hosted. Start the bot with the service first; this
+  follows its transcript.
+- Zoom RTMS and Recall.ai: mapping code is in `src/server/sources/`, not yet wired into a command.
 
-Answers stream into the Flags list for everyone in the meeting. Claude gets the
-flagged lines, about 2 minutes before them, the meeting's project context and
-your note; never the whole transcript. Limits: 10 flags per person per minute,
-3 AI calls at once per meeting, and a spend cap per meeting (default $5, see
-`DEFAULT_SPEND_CAP_CENTS`). Time to first answer text is logged per flag;
-`pnpm latency` shows it next to the transcript latency.
+## Send drafts to GitHub
 
-With the Anthropic API, a request the model declines for policy reasons is
-retried on Anthropic's default fallback model (server-side fallback).
+Set `GITHUB_TOKEN` (a fine-grained token limited to one repo, with Issues, Contents and Pull
+requests read/write) and `GITHUB_REPO=owner/name`. A finished Do draft then shows **Send to
+GitHub**: pick "as an issue" or "as a draft pull request" (the draft is committed as a Markdown file
+on a new branch), then confirm. Nothing is sent without that confirmation, and each draft is sent
+at most once.
 
-## Share, summary and recap
+---
 
-- **Share** (owner only) opens an ngrok tunnel and shows a link to give the other
-  participants. They need no install: they see the transcript, the flags and who
-  is here, and can flag too. Owner actions (capture, share, end) stay with you.
-  **Stop sharing** or **End meeting** closes the link and disconnects them.
-  One-time setup: `brew install ngrok`, then `ngrok config add-authtoken <token>`
-  (from your ngrok dashboard). Treat the link like a meeting password.
-- When capture starts, the panel offers a **message to paste into the meeting
-  chat** so everyone knows the call is being transcribed.
-- **Do** flags wait 30 s before they run, so Claude also hears the rest of the
-  request (ending the meeting runs them at once). Drafts can be copied or
-  downloaded as Markdown. Do never changes anything outside this app.
-- A **running summary** (cheap summary model, new lines only) is updated about
-  every 3 minutes; it is shown in the panel and given to Claude with each flag.
-- **End meeting** stops capture, closes sharing, updates the summary one last
-  time and writes the **recap** (every flag with its lines, note, answer or draft
-  and status) to `recordings/<meeting id>.recap.md`. The panel links to it, and
-  `GET /meetings/:id/recap` returns it as Markdown.
-- Meetings older than `TRANSCRIPT_RETENTION_DAYS` (default 30) are deleted,
-  with their recordings and recaps, on start and once a day.
+## Development
 
-## Replay a transcript
+### Run
 
 ```sh
-pnpm replay fixtures/sample/standup.jsonl            # real speed (about 28 s)
-pnpm replay fixtures/sample/standup.jsonl --speed 4  # 4x faster; --speed 0 = no waiting
+pnpm dev        # Fastify API on :3000 (restarts on changes) + Vite panel on :5173 (hot reload)
+pnpm desktop    # the same app in an Electron window, from the repo (port 3917)
+pnpm build && pnpm start   # production build: Fastify serves the API and the built panel on :3000
 ```
 
-Each replay creates a new meeting and feeds the lines through the same ingest
-path as live capture. If the server is running, the replay goes through it and
-prints a panel link where you can watch the lines arrive (it waits 5 s first;
-`--wait 0` to skip). Otherwise, or with `--offline`, it writes straight to the database. A file has one transcript line per line
-(JSON, see `src/shared/transcript.ts`). Live meetings are saved in that format to
-`recordings/<meeting id>.jsonl`, so any of them can be replayed.
-
-## Run the production build locally
+### Checks
 
 ```sh
-pnpm build    # builds the panel into dist/panel
-pnpm start    # Fastify serves the API and the built panel on port 3000
+pnpm check          # typecheck + Biome lint/format check + Vitest
+pnpm lint:fix       # auto-fix formatting and lint issues
+pnpm capture:test   # Swift tests for the capture helper
 ```
 
-## Checks
+### Latency
 
-```sh
-pnpm check        # typecheck + Biome lint/format check + Vitest
-pnpm test         # tests only
-pnpm lint:fix     # auto-fix formatting and lint issues
-```
+Speech-to-panel latency (per word) shows at the bottom of the owner's panel and is logged to
+`data/latency.jsonl`, along with the time to first answer text for each flag. `pnpm latency`
+summarizes the last meeting.
 
-## Database changes
+### Database changes
+
+The database is a SQLite file (`data/meeting-highlighter.sqlite`, or `DATABASE_PATH`), created and
+migrated on every start; there is no database server.
 
 1. Edit `src/server/db/schema.ts`.
-2. `pnpm db:generate --name <short_name>` writes a new SQL file to `drizzle/`.
-   Read it, then commit it.
+2. `pnpm db:generate --name <short_name>` writes a new SQL file to `drizzle/`. Read it, then commit it.
 3. Restart the server (or run `pnpm db:migrate`) to apply it.
 
-To look inside the database: `sqlite3 data/meeting-highlighter.sqlite`.
-To start over, stop the server and delete the `data/` folder.
+To look inside: `sqlite3 data/meeting-highlighter.sqlite`. To start over, stop the server and
+delete `data/`.
 
-## Layout
+### Layout
 
 ```
-src/server           Fastify server: settings, meeting routes + WebSocket, ingest, database (db/)
-src/server/sources   Transcript sources: mac (runs mh-capture, echo filter), replay; recall/ is parked until M5
-src/server/cli       Command-line tools (pnpm replay, pnpm latency)
+src/server           Fastify server: settings, meeting routes + WebSocket, ingest, flags, AI, database (db/)
+src/server/sources   Transcript sources: mac (runs mh-capture, echo filter), replay, attendee, vexa, zoomRtms, recall/
+src/server/cli       Command-line tools (pnpm replay, pnpm bot, pnpm latency)
 src/panel            React + Vite + Tailwind web panel
+src/desktop          Electron shell for the Mac app
 src/shared           Types used by both (TranscriptLine, WebSocket messages, latency maths)
 capture/mac          mh-capture, the Swift helper that captures and transcribes on the Mac
 drizzle/             SQL migrations (generated, committed)
 fixtures/sample/     Small synthetic transcript for tests and demos
-docs/                progress.md, recall-notes.md
+docs/                progress.md (what works, milestone by milestone), recall-notes.md
 ```
 
-## Secrets and local data
+`CLAUDE.md` has the full design: data model, endpoints, WebSocket messages, and what the AI receives
+for each flag.
 
-`.env` holds API keys and is git-ignored. `.env.example` lists the same variable
-names with no values. The server checks settings on startup with zod. If something
-is missing or invalid, the error names the variable but never prints its value.
+### Secrets and local data
 
-The SQLite database (`data/`) and recordings (`recordings/`) hold real meeting
-transcripts and are git-ignored too.
+`.env` holds API keys and is git-ignored; `.env.example` lists the same names with no values.
+Settings are checked on start, and errors name the variable but never print its value. The
+database (`data/`) and recordings (`recordings/`) hold real meeting transcripts and are git-ignored
+too.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

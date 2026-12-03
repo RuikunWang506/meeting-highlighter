@@ -1,8 +1,10 @@
 {
   "name": "meeting-highlighter",
   "productName": "Meeting Highlighter",
+  "description": "Flag moments in a live meeting transcript and get AI answers and drafts during the call.",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "main": "dist/desktop/main.mjs",
   "engines": {
