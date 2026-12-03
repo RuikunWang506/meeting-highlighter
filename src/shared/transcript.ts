@@ -1,9 +1,16 @@
-// One transcript line, the same for every source (Mac capture, replay, and
-// later Recall, Attendee, Zoom RTMS). Each source turns its own events into
-// these and sends them through src/server/ingest.ts.
+// One transcript line, the same for every source (Mac capture, replay, and the
+// meeting-bot adapters: Recall, Attendee, Vexa, Zoom RTMS). Each source turns
+// its own events into these and sends them through src/server/ingest.ts.
 import { z } from "zod";
 
-export const TRANSCRIPT_SOURCES = ["mac", "replay", "recall", "attendee", "zoom_rtms"] as const;
+export const TRANSCRIPT_SOURCES = [
+  "mac",
+  "replay",
+  "recall",
+  "attendee",
+  "vexa",
+  "zoom_rtms",
+] as const;
 export type TranscriptSource = (typeof TRANSCRIPT_SOURCES)[number];
 
 export const transcriptLineSchema = z

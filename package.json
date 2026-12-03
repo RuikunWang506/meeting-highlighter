@@ -17,6 +17,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/server/db/migrate.ts",
     "replay": "tsx src/server/cli/replay.ts",
+    "bot": "tsx src/server/cli/bot.ts",
     "latency": "tsx src/server/cli/latency.ts",
     "capture:build": "swift build -c release --package-path capture/mac",
     "capture:test": "capture/mac/test.sh",
