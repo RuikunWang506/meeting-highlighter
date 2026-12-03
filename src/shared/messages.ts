@@ -160,6 +160,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     latenciesMs: z.array(z.number().finite()).max(500),
   }),
   createFlagSchema,
+  // "Send now" on a Do flag that is still waiting for the rest of the request.
+  z.object({ type: z.literal("run_flag_now"), flag_id: z.string().min(1).max(100) }),
   // Your name and whether you are picking lines, shown to everyone.
   z.object({
     type: z.literal("presence"),

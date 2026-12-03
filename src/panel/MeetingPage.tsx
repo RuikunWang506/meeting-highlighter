@@ -171,6 +171,7 @@ export function MeetingPage({ meetingId, token }: Props) {
         <FlagList
           flags={state.flags}
           summary={meeting?.runningSummary ?? null}
+          onSendNow={(flagId) => send({ type: "run_flag_now", flag_id: flagId })}
           github={
             isOwner && state.githubRepo
               ? {

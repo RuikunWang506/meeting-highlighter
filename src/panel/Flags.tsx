@@ -250,7 +250,12 @@ function SendToGitHub({ flag, github }: { flag: FlagView; github: GitHubSend | n
   );
 }
 
-function FlagCard({ flag, github }: { flag: FlagView; github: GitHubSend | null }) {
+function FlagCard(props: {
+  flag: FlagView;
+  github: GitHubSend | null;
+  onSendNow: (flagId: string) => void;
+}) {
+  const { flag, github, onSendNow } = props;
   const [copied, setCopied] = useState(false);
   const style = KIND_STYLE[flag.kind];
   const waiting = flag.status === "queued" && flag.waitingUntilMs !== null;
@@ -278,6 +283,16 @@ function FlagCard({ flag, github }: { flag: FlagView; github: GitHubSend | null 
           <span className={flag.status === "failed" ? "text-red-700" : "animate-pulse"}>
             {status}
           </span>
+        )}
+        {waiting && (
+          <button
+            type="button"
+            onClick={() => onSendNow(flag.id)}
+            className="rounded border border-slate-300 px-1.5 py-0.5 font-medium text-slate-700"
+            title="Skip the rest of the wait and draft from what has been said so far"
+          >
+            Send now
+          </button>
         )}
         {flag.result && (
           <span className="ml-auto flex gap-3">
@@ -335,8 +350,10 @@ export function FlagList(props: {
   summary: string | null;
   /** Null for guests, or when GitHub isn't set up. */
   github: GitHubSend | null;
+  /** "Send now" on a waiting Do flag. */
+  onSendNow: (flagId: string) => void;
 }) {
-  const { flags, summary, github } = props;
+  const { flags, summary, github, onSendNow } = props;
   return (
     <aside className="flex min-h-0 flex-col border-slate-200 bg-slate-50 lg:w-[28rem] lg:border-l">
       <Summary text={summary} />
@@ -352,7 +369,7 @@ export function FlagList(props: {
         ) : (
           <ul className="space-y-3">
             {[...flags].reverse().map((flag) => (
-              <FlagCard key={flag.id} flag={flag} github={github} />
+              <FlagCard key={flag.id} flag={flag} github={github} onSendNow={onSendNow} />
             ))}
           </ul>
         )}

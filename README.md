@@ -41,7 +41,8 @@ The other people's audio appears as **Others** and your microphone as **Me**. A 
 flagged lines, about 2 minutes before them, the meeting's running summary and its project context
 (which you can fill in when creating the meeting) to the AI provider. **Answer** flags get a short,
 direct answer that says when it isn't sure. **Do** flags wait 30 seconds for the rest of the
-request, then get a complete draft plus the assumptions it made.
+request (or press **Send now** on the flag to skip the wait), then get a complete draft plus the
+assumptions it made.
 
 ## Privacy and consent
 

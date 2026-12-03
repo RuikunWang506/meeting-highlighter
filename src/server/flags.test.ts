@@ -322,4 +322,31 @@ describe("FlagService", () => {
     const [flag] = await flagService.list(m.id);
     expect(flag).toMatchObject({ status: "done", waitingUntilMs: null });
   });
+
+  it("runs one waiting Do flag at once with Send now", async () => {
+    const m = await meeting();
+    const flagService = service({ doWaitMs: 60_000 });
+    await say(m.id, "others-1", "Can someone draft a ticket", 0);
+    const first = await flagService.create(m.id, { ...answerLast30, kind: "do" }, "ana");
+    const second = await flagService.create(m.id, { ...answerLast30, kind: "do" }, "ben");
+    if (!first.ok || !second.ok) throw new Error("flags not created");
+
+    // Another meeting's id can't run it.
+    expect(await flagService.runNow("other-meeting", first.flag.id)).toBe(false);
+    expect(await flagService.runNow(m.id, first.flag.id)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests).toHaveLength(1);
+    // Already running: nothing left to skip.
+    expect(await flagService.runNow(m.id, first.flag.id)).toBe(false);
+
+    const views = await flagService.list(m.id);
+    expect(views.find((f) => f.id === first.flag.id)).toMatchObject({
+      status: "done",
+      waitingUntilMs: null,
+    });
+    // The other Do flag is still waiting.
+    expect(views.find((f) => f.id === second.flag.id)?.waitingUntilMs).not.toBeNull();
+    flagService.runWaitingNow(m.id);
+    await flagService.idle();
+  });
 });

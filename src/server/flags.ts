@@ -283,6 +283,23 @@ export class FlagService {
     return toFlagView(flag, this.streaming.get(flag.id), this.waiting.get(flag.id)?.untilMs);
   }
 
+  /**
+   * "Send now": runs one waiting Do flag without the rest of its wait, and tells
+   * every panel it stopped waiting. Anyone in the meeting may do this; it only
+   * shortens the wait. Returns false if the flag wasn't waiting (any more).
+   */
+  async runNow(meetingId: string, flagId: string): Promise<boolean> {
+    const entry = this.waiting.get(flagId);
+    if (!entry || entry.meetingId !== meetingId) return false;
+    entry.runNow();
+    const [flag] = await this.db.select().from(flagsTable).where(eq(flagsTable.id, flagId));
+    // Still "queued" if the meeting's 3 AI calls are busy, but no longer waiting.
+    if (flag?.status === "queued") {
+      this.options.hub.broadcast(meetingId, { type: "flag_status", flag: this.view(flag) });
+    }
+    return true;
+  }
+
   /** Runs the meeting's waiting Do flags now (the meeting ended: nothing more will be said). */
   runWaitingNow(meetingId: string) {
     for (const entry of this.waiting.values()) {

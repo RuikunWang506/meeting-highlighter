@@ -371,6 +371,22 @@ ahead.
 - `electron` 45 has no install script, so `pnpm desktop` and `pnpm desktop:package` run
   `pnpm desktop:setup` (Electron's own `install.js`) first to fetch the Electron binary.
 
+## After M5: CI, docs, Share, Send now (3 Dec 2026)
+
+- **CI** (`.github/workflows/ci.yml`): on pushes to main and pull requests, `pnpm check` on Linux (Node 24,
+  pnpm 12.25.1 installed with npm because pnpm/action-setup doesn't document pnpm 12), and `swift build` +
+  `swift test` of the capture helper on `macos-26` (Xcode 26.6 by default). The first run happens on this
+  push; macOS runners can queue for a while.
+- **README** marks the Attendee, Vexa, Zoom RTMS and Recall sources, web search and Send to GitHub as
+  experimental: built from the docs, tested only against fakes.
+- **Share only in production** (the desktop app, or `pnpm build && pnpm start`). In `pnpm dev` there is no
+  tunnel and Share answers with where it works, because the tunnel would have exposed Vite's dev server.
+  Vite no longer allows ngrok host names.
+- **Send now** on a Do flag that's still waiting skips the rest of the 30 s (anyone in the meeting can
+  press it; it only shortens the wait). Tried in the browser with fake AI: the countdown went away and
+  the draft came back at once.
+- `pnpm check` passes: 133 Vitest tests.
+
 ## Still pending for the owner
 
 1. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the

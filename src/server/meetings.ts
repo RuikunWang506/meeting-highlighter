@@ -392,6 +392,11 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       if (message.type === "presence") {
         hub.setPresence(meeting.id, socket, message.display_name, message.selecting);
       }
+      if (message.type === "run_flag_now") {
+        flags
+          .runNow(meeting.id, message.flag_id)
+          .catch((error) => request.log.error(error, "run_flag_now failed"));
+      }
       if (message.type === "create_flag") {
         flags
           .create(meeting.id, message, participantKey(request, message.display_name))
