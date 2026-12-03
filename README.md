@@ -14,12 +14,16 @@ into the panel for everyone in the meeting within a few seconds.
 - **Only what you flag goes to the AI**, never the whole transcript.
 - **Share** a link so the other participants can follow the transcript and flag too, with nothing
   to install.
-- **Do drafts** (a spec, an email, a ticket, code) can be copied, downloaded, or sent to GitHub as
-  an issue or a draft pull request once you approve them.
+- **Do drafts** (a spec, an email, a ticket, code) can be copied or downloaded, or (experimental)
+  sent to GitHub as an issue or a draft pull request once you approve them.
 - **Recap** at the end: every flag with its lines, answer or draft, and status, as Markdown.
 
 > **Status: early.** Everything works end to end in tests and with simulated audio and AI. Testing
 > in real meetings has just started. Expect rough edges and please report them.
+>
+> **Experimental:** the Attendee, Vexa, Zoom RTMS and Recall.ai sources, web search, and Send to
+> GitHub are built from each service's documentation and tested only against fakes, never against
+> the real services. They may not work yet.
 
 ## How it works
 
@@ -118,8 +122,8 @@ Set in `.env` (or the desktop app's settings file). All variables are listed in
 | `ollama` | A local Ollama model: private and free. Set `AI_MODEL_ANSWER`, `AI_MODEL_DO` and `AI_MODEL_SUMMARY` to local models (for example `llama3.2`). |
 | `fake` | Canned answers with no API call, for trying the app and for tests. |
 
-`AI_WEB_SEARCH=true` lets Answer and Do flags search the web (Anthropic only, at most 3 searches
-per flag, counted in the spend cap).
+**Experimental, untested against the real API:** `AI_WEB_SEARCH=true` lets Answer and Do flags
+search the web (Anthropic only, at most 3 searches per flag, counted in the spend cap).
 
 ## Other transcript sources
 
@@ -128,13 +132,18 @@ path:
 
 - **Replay** a saved transcript, with no audio and no cost: `pnpm replay fixtures/sample/standup.jsonl --speed 4`.
   Every live meeting is saved as `recordings/<meeting id>.jsonl` and can be replayed the same way.
-- **Meeting bots** that join the call for you: `pnpm bot attendee --bot <bot id>`
-  ([Attendee](https://attendee.dev)) or `pnpm bot vexa --platform google_meet --meeting <code>`
-  ([Vexa](https://vexa.ai)). Both can be self-hosted. Start the bot with the service first; this
-  follows its transcript.
-- Zoom RTMS and Recall.ai: mapping code is in `src/server/sources/`, not yet wired into a command.
+- **Meeting bots** (experimental, untested against the real services) that join the call for you:
+  `pnpm bot attendee --bot <bot id>` ([Attendee](https://attendee.dev)) or
+  `pnpm bot vexa --platform google_meet --meeting <code>` ([Vexa](https://vexa.ai)). Both can be
+  self-hosted. Start the bot with the service first; this follows its transcript. Tested only
+  against a fake Vexa server; some details of both services' formats aren't settled by their docs.
+- Zoom RTMS and Recall.ai (experimental, untested against the real services): mapping code is in
+  `src/server/sources/`, not yet wired into a command.
 
-## Send drafts to GitHub
+## Send drafts to GitHub (experimental)
+
+Untested against the real GitHub API: so far it has only been tested against a fake. Try it on a
+test repo first.
 
 Set `GITHUB_TOKEN` (a fine-grained token limited to one repo, with Issues, Contents and Pull
 requests read/write) and `GITHUB_REPO=owner/name`. A finished Do draft then shows **Send to
