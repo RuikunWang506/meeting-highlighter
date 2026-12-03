@@ -12,7 +12,12 @@ import { GitHubClient } from "./github.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
-import { hostName, tokenMatches } from "./meetings.js";
+import {
+  hostName,
+  type MeetingRoutesOptions,
+  SHARE_ONLY_IN_PRODUCTION,
+  tokenMatches,
+} from "./meetings.js";
 import { Tunnel } from "./tunnel.js";
 
 const FAKE_HELPER = fileURLToPath(
@@ -25,6 +30,8 @@ let capture: CaptureController;
 let flags: FlagService;
 let tunnel: Tunnel;
 let db: Db;
+/** What the app was built with, so a test can build another app without some part. */
+let meetingOptions: MeetingRoutesOptions;
 /** What the fake GitHub API was asked. */
 let githubCalls: string[];
 
@@ -61,21 +68,19 @@ beforeEach(async () => {
   });
   flags.listenTo(ingest);
   tunnel = new Tunnel({ command: process.execPath, args: [FAKE_NGROK], port: 5173, log: () => {} });
-  app = await buildApp({
-    checkDb: async () => true,
-    meetings: {
-      db,
-      ingest,
-      hub,
-      capture,
-      latency,
-      flags,
-      tunnel,
-      github,
-      panelUrl: "http://localhost:5173",
-      defaultSpendCapCents: 500,
-    },
-  });
+  meetingOptions = {
+    db,
+    ingest,
+    hub,
+    capture,
+    latency,
+    flags,
+    tunnel,
+    github,
+    panelUrl: "http://localhost:5173",
+    defaultSpendCapCents: 500,
+  };
+  app = await buildApp({ checkDb: async () => true, meetings: meetingOptions });
   await app.ready();
 });
 
@@ -595,5 +600,26 @@ describe("sending a Do draft to GitHub", () => {
     });
     expect(badTarget.statusCode).toBe(400);
     expect(githubCalls).toEqual([]);
+  });
+});
+
+describe("Share in development", () => {
+  it("is off without a tunnel, and says where it works", async () => {
+    // In development (pnpm dev) the server is started without a tunnel.
+    const devApp = await buildApp({
+      checkDb: async () => true,
+      meetings: { ...meetingOptions, tunnel: undefined },
+    });
+    const created = await devApp.inject({ method: "POST", url: "/meetings", payload: {} });
+    const meeting = created.json() as CreateMeetingResponse;
+    const shared = await devApp.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-panel-token": meeting.panelToken },
+    });
+    expect(shared.statusCode).toBe(400);
+    expect(shared.json()).toEqual({ error: SHARE_ONLY_IN_PRODUCTION });
+    expect(SHARE_ONLY_IN_PRODUCTION).toMatch(/desktop app.*pnpm build && pnpm start/);
+    await devApp.close();
   });
 });

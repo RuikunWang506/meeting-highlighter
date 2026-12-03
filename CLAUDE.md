@@ -184,8 +184,10 @@ Times are seconds since the meeting started.
 
 Only the meeting owner on localhost may start or stop capture, share or end the meeting. People using the share
 link can view and flag only, and only while the meeting is shared. "Owner" means: connection from 127.0.0.1, no
-`X-Forwarded-For` (ngrok adds it), and a localhost `Host` header. In development the tunnel points at Vite, whose
-`server.fs.allow` is limited to `src/` and `node_modules/` so the tunnel can't reach `data/` or `recordings/`.
+`X-Forwarded-For` (ngrok adds it), and a localhost `Host` header. Share works only in production (the desktop app,
+or `pnpm build && pnpm start`), where the tunnel points at Fastify serving the built panel. In development
+(`pnpm dev`) Share is off with a message saying so, because the tunnel would expose Vite's dev server; Vite's
+`server.fs.allow` stays limited to `src/` and `node_modules/` anyway.
 
 ## What Claude receives for each flag
 

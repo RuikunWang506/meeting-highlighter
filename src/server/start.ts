@@ -95,13 +95,17 @@ export async function startServer(
     log: (message) => log(message),
   });
 
-  // The Share link forwards to wherever the panel is served (Vite in development).
-  const panelPort = Number(new URL(panelUrl(settings)).port) || 80;
-  const tunnel = new Tunnel({
-    command: settings.NGROK_BIN,
-    port: panelPort,
-    log: (message) => log(message),
-  });
+  // Share works only in production (the desktop app, or `pnpm build && pnpm start`),
+  // where this server serves just the built panel. In development the tunnel would
+  // have to point at Vite's dev server, which serves source files, so it's off.
+  const tunnel =
+    settings.NODE_ENV === "production"
+      ? new Tunnel({
+          command: settings.NGROK_BIN,
+          port: Number(new URL(panelUrl(settings)).port) || 80,
+          log: (message) => log(message),
+        })
+      : undefined;
   // No tunnel survives a restart, so no meeting is shared after one.
   await db.update(meetings).set({ shareUrl: null });
 
@@ -168,7 +172,7 @@ export async function startServer(
       clearInterval(retentionTimer);
       await capture.stopAll();
       summary.stop();
-      await tunnel.close();
+      await tunnel?.close();
       await app.close();
       client.close();
     },

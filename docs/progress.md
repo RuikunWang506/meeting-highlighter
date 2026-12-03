@@ -278,7 +278,9 @@ while transcribing. Fixed: the share link box pushed the header buttons onto a s
 **Pending (owner)**
 
 - **A real Share test.** It needs your ngrok account (`ngrok config add-authtoken <token>` once), and it makes
-  the panel reachable from the internet while sharing is on, so it is yours to run. `pnpm dev`, open a meeting,
+  the panel reachable from the internet while sharing is on, so it is yours to run. Share works only in
+  production (since the follow-up after M5), so: `pnpm build && pnpm start` (or the desktop app), open
+  http://localhost:3000, open a meeting,
   click Share, open the link on your phone (not on wifi), check you can flag but see no capture or End buttons,
   then Stop sharing and check the phone is disconnected. On ngrok's free plan, visitors first see an ngrok
   warning page; they click through once.
@@ -374,7 +376,8 @@ ahead.
 1. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the
    permissions are asked for "Meeting Highlighter" instead of Terminal.
 2. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true`.
-3. A real Share test with your ngrok account (M4).
+3. A real Share test with your ngrok account (M4), in the desktop app or `pnpm build && pnpm start`
+   (Share is off in `pnpm dev`).
 4. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
 5. For a public release: an Apple Developer account for signing and notarizing, an app icon, making the

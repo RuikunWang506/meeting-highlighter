@@ -106,7 +106,8 @@ are filtered out, but not all.
   click lines to select them (shift-click for a range), then press A or D. Add an optional note
   first, for example "what's the current rate limit?".
 - **Share** gives you a link for the other participants. They can watch and flag; only you can
-  start or stop capture, share, or end the meeting.
+  start or stop capture, share, or end the meeting. Share works in the desktop app and in the
+  production build (`pnpm build && pnpm start`, panel on http://localhost:3000), not in `pnpm dev`.
 - **End meeting** stops capture, closes the link and writes the recap.
 - Limits per meeting: 10 flags per person per minute, 3 AI calls at once, and a spend cap
   (default $5) counted from token usage. Once it's reached, new flags are refused.

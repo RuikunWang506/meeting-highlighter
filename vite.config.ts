@@ -16,13 +16,11 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // The Share link reaches this dev server through an ngrok tunnel. Vite only
-    // answers host names it knows (against DNS rebinding), so allow ngrok's.
-    allowedHosts: [".ngrok-free.app", ".ngrok-free.dev", ".ngrok.app", ".ngrok.dev", ".ngrok.io"],
+    // Share is off in development (src/server/start.ts), so no tunnel reaches this
+    // server and Vite keeps answering only localhost names (its default).
     fs: {
-      // Through the tunnel anyone with the address can ask this server for files.
-      // Serve only the panel's source and its packages, never data/ (the
-      // database), recordings/ or .env.
+      // Still, serve only the panel's source and its packages, never data/ (the
+      // database), recordings/ or .env, in case something else exposes this port.
       allow: [repo("./src"), repo("./node_modules")],
       deny: [
         ".env",

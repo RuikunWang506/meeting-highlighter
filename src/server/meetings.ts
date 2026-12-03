@@ -36,7 +36,7 @@ export type MeetingRoutesOptions = {
   capture: CaptureController;
   latency: LatencyLog;
   flags: FlagService;
-  /** The Share tunnel. Without it, Share answers that sharing isn't set up. */
+  /** The Share tunnel; only in production. Without it, Share explains where it works. */
   tunnel?: Tunnel;
   /** The running summary, updated one last time when the meeting ends. */
   summary?: SummaryService;
@@ -48,6 +48,12 @@ export type MeetingRoutesOptions = {
   panelUrl: string;
   defaultSpendCapCents: number;
 };
+
+/** What Share answers when it's off (in development: `pnpm dev`). */
+export const SHARE_ONLY_IN_PRODUCTION =
+  "Share works only in the desktop app or the production build (pnpm build && pnpm start). " +
+  "It's off in development (pnpm dev), because the tunnel would expose the development server, " +
+  "which serves source files, to the internet.";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
@@ -221,8 +227,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     const meeting = await authorize(request, reply, { ownerOnly: true });
     if (!meeting) return;
     if (meeting.status === "ended") return reply.code(409).send({ error: "The meeting has ended" });
-    if (!options.tunnel)
-      return reply.code(501).send({ error: "Sharing is not set up on this server" });
+    if (!options.tunnel) return reply.code(400).send({ error: SHARE_ONLY_IN_PRODUCTION });
     let publicUrl: string;
     try {
       publicUrl = await options.tunnel.open();
