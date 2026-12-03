@@ -123,7 +123,7 @@ export function useMeeting(meetingId: string, token: string) {
     };
   }, [meetingId, token, measure]);
 
-  return { state, connection, latency };
+  return { state, connection, latency, send };
 }
 
 /** Calls an owner-only endpoint of this meeting. Returns an error message, or null if it worked. */

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { TRANSCRIPT_SOURCES } from "../../shared/transcript.js";
-import { FLAG_KINDS, FLAG_STATUSES, MEETING_STATUSES } from "../../shared/types.js";
+import { FLAG_KINDS, FLAG_MODES, FLAG_STATUSES, MEETING_STATUSES } from "../../shared/types.js";
 
 // Notes on SQLite:
 // - Times in the transcript (start_sec, end_sec, window_*_sec) are seconds since
@@ -72,6 +72,9 @@ export const flags = sqliteTable(
     windowEndSec: real("window_end_sec"),
     createdBy: text("created_by").notNull(),
     kind: text("kind", { enum: FLAG_KINDS }).notNull(),
+    // How the lines were chosen. "last_30s" flags re-read their window when they
+    // run, to include lines that became final just after the flag.
+    mode: text("mode", { enum: FLAG_MODES }).notNull().default("last_30s"),
     note: text("note"),
     status: text("status", { enum: FLAG_STATUSES }).notNull().default("queued"),
     result: text("result"),
@@ -80,6 +83,10 @@ export const flags = sqliteTable(
     tokensOut: integer("tokens_out"),
     cachedTokens: integer("cached_tokens"),
     latencyFirstTokenMs: integer("latency_first_token_ms"),
+    // What went wrong, for a "failed" flag (shown in the panel).
+    error: text("error"),
+    // What this flag cost, from its token usage. Added to the meeting's spend_cents.
+    costCents: real("cost_cents"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(nowMs),
   },
   (table) => [

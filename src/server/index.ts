@@ -1,7 +1,9 @@
 import { dirname, join } from "node:path";
+import { createAiClient, DEFAULT_PRICES } from "./ai.js";
 import { buildApp } from "./app.js";
 import { CaptureController } from "./capture.js";
 import { openDb } from "./db/client.js";
+import { FlagService } from "./flags.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
@@ -32,6 +34,18 @@ const capture = new CaptureController({
   log: (message) => log(message),
 });
 
+// Flags and their AI calls. AI_PRICES in .env adds to or overrides the built-in prices.
+const flags = new FlagService({
+  db,
+  hub,
+  ai: createAiClient(settings),
+  models: { answer: settings.AI_MODEL_ANSWER, do: settings.AI_MODEL_DO },
+  prices: { ...DEFAULT_PRICES, ...settings.AI_PRICES },
+  latency,
+  log: (message) => log(message),
+});
+flags.listenTo(ingest);
+
 const app = await buildApp({
   checkDb: async () => {
     await client.execute("select 1");
@@ -45,11 +59,16 @@ const app = await buildApp({
     hub,
     capture,
     latency,
+    flags,
     panelUrl: panelUrl(settings),
     defaultSpendCapCents: settings.DEFAULT_SPEND_CAP_CENTS,
   },
 });
 log = (message) => app.log.info(message);
+if (settings.AI_PROVIDER === "fake")
+  app.log.warn("AI_PROVIDER=fake: flags get canned answers, no AI is called");
+// Flags left unfinished when the server last stopped.
+await flags.resumePending();
 
 // Stop capture, close the server and the database cleanly on Ctrl+C or a stop signal.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

@@ -3,6 +3,8 @@
 //   server: the server had stored it and sent it to the panels,
 //   panel:  the owner's panel had drawn it (reported back by the panel).
 // "panel" is the MVP target: a median of about 2 s.
+// A fourth stage, "answer", holds one value per Answer flag: ms from the flag
+// reaching the server to the first answer text (MVP target: median under 3 s).
 //
 // Samples are kept in memory for GET /meetings/:id/latency and appended to a
 // JSON-lines file (data/latency.jsonl), which `pnpm latency` summarizes.
@@ -11,7 +13,7 @@ import { dirname } from "node:path";
 import { summarizeLatencies } from "../shared/latency.js";
 import type { LatencyResponse } from "../shared/messages.js";
 
-export const LATENCY_STAGES = ["helper", "server", "panel"] as const;
+export const LATENCY_STAGES = ["helper", "server", "panel", "answer"] as const;
 export type LatencyStage = (typeof LATENCY_STAGES)[number];
 
 export type LatencySample = {

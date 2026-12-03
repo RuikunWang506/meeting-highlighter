@@ -44,6 +44,13 @@ describe("loadSettings", () => {
     expect(() => loadSettings({ AI_API_KEY: "k", AI_PRICES: "{oops" })).toThrow(/AI_PRICES/);
   });
 
+  it("needs no API key with the fake AI provider", () => {
+    const settings = loadSettings({ AI_PROVIDER: "fake" });
+    expect(settings.AI_PROVIDER).toBe("fake");
+    expect(settings.AI_API_KEY).toBeUndefined();
+    expect(() => loadSettings({ AI_PROVIDER: "openai" })).toThrow(/AI_PROVIDER/);
+  });
+
   it("never includes secret values in the error message", () => {
     const secret = "sk-super-secret-value";
     try {

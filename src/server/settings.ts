@@ -34,7 +34,7 @@ const aiPricesSchema = z
   })
   .pipe(z.record(z.string(), modelPriceSchema));
 
-const settingsSchema = z.object({
+const settingsFields = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   HOST: z.string().default("127.0.0.1"),
   // z.coerce turns the string "3000" from the environment into a number.
@@ -53,9 +53,13 @@ const settingsSchema = z.object({
   // permissions, e.g. "--system-file /path/to/others.aiff --mic-file /path/to/me.aiff".
   MAC_CAPTURE_ARGS: optionalString.transform((v) => (v ? v.split(/\s+/) : [])),
 
-  // AI provider. Empty AI_BASE_URL means the Anthropic API.
+  // "anthropic": a real API (Anthropic, or DeepSeek through AI_BASE_URL).
+  // "fake": canned answers with no API call and no cost, for trying the app and for tests.
+  AI_PROVIDER: z.enum(["anthropic", "fake"]).default("anthropic"),
+  // Empty AI_BASE_URL means the Anthropic API.
   AI_BASE_URL: optionalString.pipe(z.url().optional()),
-  AI_API_KEY: z.string().trim().min(1, "is required"),
+  // Required unless AI_PROVIDER=fake (checked below).
+  AI_API_KEY: optionalString,
   AI_MODEL_ANSWER: optionalString.transform((v) => v ?? "claude-sonnet-5-5"),
   AI_MODEL_DO: optionalString.transform((v) => v ?? "claude-opus-5-5"),
   AI_MODEL_SUMMARY: optionalString.transform((v) => v ?? "claude-haiku-5-5"),
@@ -63,6 +67,17 @@ const settingsSchema = z.object({
 
   DEFAULT_SPEND_CAP_CENTS: z.coerce.number().int().positive().default(500),
   TRANSCRIPT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+});
+
+// Checks that need more than one field.
+const settingsSchema = settingsFields.superRefine((settings, ctx) => {
+  if (settings.AI_PROVIDER === "anthropic" && !settings.AI_API_KEY) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["AI_API_KEY"],
+      message: "is required (or set AI_PROVIDER=fake to try the app without an API)",
+    });
+  }
 });
 
 // z.infer derives the TypeScript type from the schema, so the two never drift.

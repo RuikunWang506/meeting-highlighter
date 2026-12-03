@@ -4,7 +4,14 @@
 // Panel-to-server messages have zod schemas, because the server must check
 // anything a browser sends.
 import { z } from "zod";
-import type { MeetingStatus } from "./types.js";
+import {
+  FLAG_KINDS,
+  FLAG_MODES,
+  type FlagKind,
+  type FlagMode,
+  type FlagStatus,
+  type MeetingStatus,
+} from "./types.js";
 
 export type MeetingView = {
   id: string;
@@ -12,6 +19,9 @@ export type MeetingView = {
   status: MeetingStatus;
   /** When the meeting started, in ms since 1970. Transcript times count from here. */
   startedAtMs: number;
+  /** AI spend so far and the cap, in US cents. New flags are refused at the cap. */
+  spendCents: number;
+  spendCapCents: number;
 };
 
 /** A stored (final) transcript line. */
@@ -55,6 +65,28 @@ export type CaptureStatus = {
   fix?: string;
 };
 
+/** A flag as panels see it. */
+export type FlagView = {
+  id: string;
+  kind: FlagKind;
+  mode: FlagMode;
+  status: FlagStatus;
+  createdBy: string;
+  note: string | null;
+  utteranceIds: number[];
+  windowStartSec: number | null;
+  windowEndSec: number | null;
+  /** The answer or draft. While "running" it grows with each answer_token. */
+  result: string | null;
+  /** Why it failed, for a "failed" flag. */
+  error: string | null;
+  model: string | null;
+  /** From the flag reaching the server to the first answer text, in ms. */
+  latencyFirstTokenMs: number | null;
+  costCents: number | null;
+  createdAtMs: number;
+};
+
 export type ServerMessage =
   /** Sent once, right after connecting: everything needed to draw the panel. */
   | {
@@ -64,6 +96,7 @@ export type ServerMessage =
       capture: CaptureStatus;
       /** True for the meeting owner on this computer, who may start and stop capture. */
       isOwner: boolean;
+      flags: FlagView[];
     }
   | { type: "utterance"; utterance: UtteranceView }
   | { type: "utterance_partial"; line: PartialView }
@@ -71,15 +104,36 @@ export type ServerMessage =
   | { type: "utterance_dropped"; sourceKey: string; reason: "echo" }
   | { type: "meeting"; meeting: MeetingView }
   | { type: "capture_status"; status: CaptureStatus }
-  | { type: "error"; message: string; fix?: string };
+  | { type: "error"; message: string; fix?: string }
+  | { type: "flag_created"; flag: FlagView }
+  /** The flag's status, result, cost or error changed. Replaces the panel's copy. */
+  | { type: "flag_status"; flag: FlagView }
+  /** More answer text for a running flag: append it to the flag's result. */
+  | { type: "answer_token"; flagId: string; text: string }
+  /** A create_flag from this panel was refused (rate limit, spend cap, no lines…). */
+  | { type: "flag_refused"; message: string };
 
-/** Panel to server: per-word latency the panel measured for one line (owner only). */
+/** What a panel sends to create a flag. */
+export const createFlagSchema = z.object({
+  type: z.literal("create_flag"),
+  kind: z.enum(FLAG_KINDS),
+  mode: z.enum(FLAG_MODES),
+  /** For mode "lines": the ids of the selected final lines. */
+  utterance_ids: z.array(z.number().int().positive()).min(1).max(200).optional(),
+  note: z.string().trim().max(1000).optional(),
+  display_name: z.string().trim().min(1).max(40),
+});
+export type CreateFlag = z.infer<typeof createFlagSchema>;
+
+/** Panel to server messages. */
 export const clientMessageSchema = z.discriminatedUnion("type", [
+  // Per-word latency the panel measured for one line (owner only).
   z.object({
     type: z.literal("latency_sample"),
     sourceKey: z.string().min(1).max(200),
     latenciesMs: z.array(z.number().finite()).max(500),
   }),
+  createFlagSchema,
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -104,9 +158,13 @@ export type CreateMeetingResponse = {
 
 export type LatencyResponse = {
   meetingId: string;
-  /** Per-word latency by stage. "panel" is speech to text on screen, the MVP target. */
+  /**
+   * Latency by stage. helper/server/panel: per word, speech to that point ("panel",
+   * speech to text on screen, is the MVP target). answer: per Answer flag, from the
+   * flag reaching the server to the first answer text.
+   */
   stages: Record<
-    "helper" | "server" | "panel",
+    "helper" | "server" | "panel" | "answer",
     { n: number; medianMs: number | null; p90Ms: number | null }
   >;
 };

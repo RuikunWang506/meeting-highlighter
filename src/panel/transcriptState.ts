@@ -2,6 +2,7 @@
 // Kept free of React so it can be tested on its own.
 import type {
   CaptureStatus,
+  FlagView,
   MeetingView,
   PartialView,
   ServerMessage,
@@ -17,6 +18,10 @@ export type TranscriptState = {
   /** Lines still being spoken, by sourceKey, with when they last changed. */
   partials: Record<string, PartialView & { updatedAtMs: number }>;
   error: { message: string; fix?: string } | null;
+  /** Every flag in the meeting, oldest first. */
+  flags: FlagView[];
+  /** Why this panel's last flag was refused, until the next flag works. */
+  flagRefused: string | null;
 };
 
 export const initialState: TranscriptState = {
@@ -26,6 +31,8 @@ export const initialState: TranscriptState = {
   utterances: [],
   partials: {},
   error: null,
+  flags: [],
+  flagRefused: null,
 };
 
 /** A row to draw: a final line or a partial one. */
@@ -36,6 +43,15 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
   const copy = { ...record };
   delete copy[key];
+  return copy;
+}
+
+/** Replace the flag with the same id, or add it at the end. */
+function upsertFlag(list: FlagView[], flag: FlagView): FlagView[] {
+  const index = list.findIndex((f) => f.id === flag.id);
+  if (index === -1) return [...list, flag];
+  const copy = [...list];
+  copy[index] = flag;
   return copy;
 }
 
@@ -68,6 +84,7 @@ export function applyMessage(
         capture: message.capture,
         utterances: message.utterances,
         partials: {},
+        flags: message.flags,
       };
     case "utterance":
       return {
@@ -104,6 +121,22 @@ export function applyMessage(
     }
     case "error":
       return { ...state, error: { message: message.message, fix: message.fix } };
+    case "flag_created":
+      // Anyone's new flag clears this panel's last refusal message; it is old news.
+      return { ...state, flags: upsertFlag(state.flags, message.flag), flagRefused: null };
+    case "flag_status":
+      return { ...state, flags: upsertFlag(state.flags, message.flag) };
+    case "answer_token":
+      return {
+        ...state,
+        flags: state.flags.map((flag) =>
+          flag.id === message.flagId
+            ? { ...flag, result: (flag.result ?? "") + message.text }
+            : flag,
+        ),
+      };
+    case "flag_refused":
+      return { ...state, flagRefused: message.message };
   }
 }
 

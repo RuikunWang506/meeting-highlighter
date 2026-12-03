@@ -2,9 +2,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import type { CreateMeetingResponse, ServerMessage } from "../shared/messages.js";
+import { createFakeAiClient } from "./ai.js";
 import { buildApp } from "./app.js";
 import { CaptureController } from "./capture.js";
 import { openDb } from "./db/client.js";
+import { FlagService } from "./flags.js";
 import { createIngest } from "./ingest.js";
 import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
@@ -16,6 +18,7 @@ const FAKE_HELPER = fileURLToPath(
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 let capture: CaptureController;
+let flags: FlagService;
 
 beforeEach(async () => {
   const { db } = await openDb(":memory:");
@@ -31,6 +34,15 @@ beforeEach(async () => {
     latency,
     log: () => {},
   });
+  flags = new FlagService({
+    db,
+    hub,
+    ai: createFakeAiClient({ delayMs: 1 }),
+    models: { answer: "claude-sonnet-5-5", do: "claude-opus-5-5" },
+    latency,
+    log: () => {},
+  });
+  flags.listenTo(ingest);
   app = await buildApp({
     checkDb: async () => true,
     meetings: {
@@ -39,6 +51,7 @@ beforeEach(async () => {
       hub,
       capture,
       latency,
+      flags,
       panelUrl: "http://localhost:5173",
       defaultSpendCapCents: 500,
     },
@@ -48,6 +61,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await capture.stopAll();
+  await flags.idle();
   await app.close();
 });
 
@@ -201,6 +215,7 @@ describe("panel WebSocket", () => {
     expect(snapshot.utterances.map((u) => u.text)).toEqual(["What is the rate limit?"]);
     expect(snapshot.capture).toEqual({ state: "idle" });
     expect(snapshot.isOwner).toBe(true);
+    expect(snapshot.flags).toEqual([]);
 
     await app.inject({
       method: "POST",
@@ -293,5 +308,61 @@ describe("panel WebSocket", () => {
     // The fake helper's two final lines carry 5 and 7 word times.
     expect(stages.helper.n).toBe(12);
     socket.terminate();
+  });
+
+  it("creates a flag, streams its answer to every panel, and refuses bad flags", async () => {
+    const meeting = await createMeeting();
+    const owner = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const guest = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+
+    // Nothing has been said yet: only the sender hears why the flag was refused.
+    const flag = { type: "create_flag", kind: "answer", mode: "last_30s", display_name: "Ana" };
+    owner.socket.send(JSON.stringify(flag));
+    await eventually(() =>
+      expect(owner.messages).toContainEqual({
+        type: "flag_refused",
+        message: "Nothing has been said yet.",
+      }),
+    );
+    expect(guest.messages.some((m) => m.type === "flag_refused")).toBe(false);
+
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      payload: finalLine,
+    });
+    owner.socket.send(JSON.stringify({ ...flag, note: "per key?" }));
+    await eventually(() =>
+      expect(guest.messages).toContainEqual({
+        type: "flag_status",
+        flag: expect.objectContaining({ status: "done", createdBy: "Ana", note: "per key?" }),
+      }),
+    );
+    const streamed = guest.messages
+      .filter((m) => m.type === "answer_token")
+      .map((m) => (m.type === "answer_token" ? m.text : ""))
+      .join("");
+    expect(streamed).toContain("What is the rate limit?");
+
+    // A panel that connects later gets the finished flag in its snapshot.
+    const late = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    await eventually(() => expect(late.messages[0]?.type).toBe("snapshot"));
+    const snapshot = late.messages[0] as Extract<ServerMessage, { type: "snapshot" }>;
+    expect(snapshot.flags).toEqual([expect.objectContaining({ status: "done", result: streamed })]);
+
+    // The answer latency is part of the meeting's latency summary.
+    const latency = await app.inject({
+      method: "GET",
+      url: `/meetings/${meeting.id}/latency?t=${meeting.panelToken}`,
+    });
+    expect(latency.json().stages.answer.n).toBe(1);
+
+    // Bad input is refused by the schema.
+    owner.socket.send(JSON.stringify({ ...flag, kind: "maybe" }));
+    await eventually(() =>
+      expect(owner.messages).toContainEqual(expect.objectContaining({ type: "error" })),
+    );
+    for (const panel of [owner, guest, late]) panel.socket.terminate();
   });
 });

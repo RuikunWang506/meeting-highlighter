@@ -124,6 +124,8 @@ All AI calls go through `src/server/ai.ts`, which uses `@anthropic-ai/sdk` with 
 - `AI_MODEL_ANSWER`, `AI_MODEL_DO`, `AI_MODEL_SUMMARY`: defaults `claude-sonnet-5-5`, `claude-opus-5-5`,
   `claude-haiku-5-5`
 - `AI_PRICES`: per-million-token prices for input, cached input and output for each model, used for the spend cap
+  (the Claude defaults are built into `ai.ts`; this adds or overrides)
+- `AI_PROVIDER`: `anthropic` (default) or `fake` (canned answers, no API call, no cost; for trying the app and tests)
 
 Put the system prompt and the meeting's `project_context` first and mark them for prompt caching. On DeepSeek,
 `cache_control` is ignored but repeated prompt beginnings are cached automatically; turn thinking off for Answer
@@ -151,8 +153,9 @@ Your Mac
   spend_cents (real), spend_cap_cents, started_at, ended_at
 - `utterances`: id, meeting_id, source, source_key (unique per meeting), speaker, text, start_sec, end_sec
 - `flags`: id, meeting_id, utterance_ids (JSON array), window_start_sec, window_end_sec, created_by (display
-  name), kind (`answer` | `do`), note, status (`queued` | `running` | `done` | `failed`), result, model,
-  tokens_in, tokens_out, cached_tokens, latency_first_token_ms, created_at
+  name), kind (`answer` | `do`), mode (`last_30s` | `lines`), note, status (`queued` | `running` | `done` |
+  `failed`), result, error, model, tokens_in, tokens_out, cached_tokens, cost_cents, latency_first_token_ms,
+  created_at
 
 Times are seconds since the meeting started.
 
@@ -169,8 +172,8 @@ Times are seconds since the meeting started.
 ## WebSocket (`/m/:id/ws?t=<panel_token>`, message types in `src/shared`)
 
 - Server to panel: `snapshot` (everything on connect), `utterance`, `utterance_partial`, `utterance_dropped`
-  (echo), `meeting` (status changes), `flag_created`, `flag_status`, `answer_token`, `presence`, `capture_status`,
-  `error`
+  (echo), `meeting` (status and spend changes), `flag_created`, `flag_status`, `answer_token`, `flag_refused`
+  (to the sender only), `presence`, `capture_status`, `error`
 - Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name },
   `presence` { display_name, selecting }, `latency_sample` (owner's panel only, per-word latency)
 

@@ -177,8 +177,67 @@ To test without permissions, set `MAC_CAPTURE_ARGS=--system-file <file> --mic-fi
   the old clock device. Stop and start capture if system audio stops.
 - The tunnel caveat for M4: owner checks rely on `X-Forwarded-For`, which ngrok adds. Keep that true.
 
-## Next: M3
+## M3: Answer flags end to end (3 Dec 2026)
 
-Answer flags end to end: last-30-s and line selection, streamed answers through a configurable AI
-client (fake in tests until the API key has credit), first-token latency logging, prompt caching,
-the rate limit and the spend cap.
+**What works**
+
+- **Flagging** over the panel WebSocket (`create_flag`), by anyone with the panel link:
+  - "Last 30 s": the 30 s up to the latest thing said, using the transcript's own clock (so it also works
+    for fast replays and after a pause). It includes lines still being spoken, marked as such for Claude.
+  - Selected lines: click lines, shift-click for a range. Auto-scroll pauses while lines are selected.
+  - Keys `A` / `D`, buttons, an optional note (Enter in the note flags as Answer), and a display name
+    remembered in the browser.
+- **The AI call** (`src/server/ai.ts`, `src/server/prompt.ts`, `src/server/flags.ts`):
+  - Claude gets the flagged lines, about 2 minutes before them (for Do, also 30 s after), the running
+    summary (filled in from M4), the note and an instruction for the kind. The project context goes in the
+    system prompt.
+  - Prompt caching: the system prompt and the project context are marked `cache_control`; the per-flag
+    content comes after them, so the cached beginning is the same for every flag in a meeting.
+  - Anthropic: `effort` low for Answer, high for Do (the current models can't turn thinking off), and
+    server-side refusal fallback (`fallbacks: "default"`). With `AI_BASE_URL` set (DeepSeek), only standard
+    fields are sent, with thinking off for Answer.
+  - Answers stream to every panel (`answer_token`), then `flag_status` with the result, tokens, cost and
+    time to first text. Failures show a readable reason (bad key, no credit, rate limited, refusal…).
+- **Limits**: 10 flags per person per minute (address + display name), 3 AI calls at once per meeting
+  (`p-limit`; the rest wait as "queued"), and the spend cap. Cost is computed from token usage
+  (cache reads and writes included) and added to `meetings.spend_cents`; the owner sees "AI $x of $5.00".
+  Unknown models are charged at the highest known price.
+- **Restart-safe**: flags left `queued` or `running` are run again on start.
+- **Latency**: time from the flag reaching the server to the first answer text is stored per flag, logged to
+  `data/latency.jsonl` (stage `answer`), shown on each flag card and in `pnpm latency`.
+- **`AI_PROVIDER=fake`**: canned answers that quote the flagged lines, no API call, no cost, no key needed.
+  Used by all tests and for trying the app.
+- New migration `0001`: `flags.mode`, `flags.error`, `flags.cost_cents`.
+- `pnpm check` passes: 83 Vitest tests (new: AI request building and pricing, prompt, the flag service
+  with selection, rate limit, spend cap, concurrency, failure and resume, panel flag state, and the
+  WebSocket flow end to end).
+
+**Tried in the browser (fake AI)**: "Answer last 30 s" with the A key and "Do 2 selected lines" with a note,
+on the sample standup. Both streamed into the Flags list; flagged lines are coloured; the selection
+cleared after flagging. Found and fixed: shift-click extended a text selection instead of selecting lines.
+
+**Pending (owner): a real Claude call.** The API key has no credit yet. With credit:
+
+1. In `.env`, set `AI_API_KEY` and remove `AI_PROVIDER=fake` (if set).
+2. `pnpm dev`, create a meeting with some project context, then `pnpm replay fixtures/sample/standup.jsonl`
+   with the server running and press A while lines arrive.
+3. Check the flag card: first text under 3 s, and a cost. Flag again: the server log line
+   ("… cached tokens …") should show cached tokens once the system prompt + context are long enough to
+   cache (Anthropic caches only prompts above a minimum length, about 1–4k tokens depending on the model).
+4. `pnpm latency` shows the `answer` median (target: under 3000 ms).
+
+**Decisions and notes**
+
+- New messages: `flag_refused` (to the sender only) and `MeetingView` now carries `spendCents` and
+  `spendCapCents`. `CLAUDE.md` is updated.
+- "Last 30 s" flags store their window and re-read it when they run, so a line finalized just after the
+  click is included.
+- The first-token latency is measured on the server (flag received → first text sent). The panel adds only
+  the local WebSocket hop on top.
+- Do flags already run (with Opus and the 30 s after), but start right away; M4 adds the wait for the 30 s
+  after the flag and the draft view.
+
+## Next: M4
+
+Do drafts (wait for the 30 s after, copy and download), the running summary, the Share link through an
+ngrok tunnel, presence, the consent message and the end-of-meeting recap.

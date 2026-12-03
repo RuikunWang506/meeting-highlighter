@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ServerMessage, UtteranceView } from "../shared/messages.js";
+import type { FlagView, ServerMessage, UtteranceView } from "../shared/messages.js";
 import {
   applyMessage,
   dropStalePartials,
@@ -23,10 +23,18 @@ function apply(messages: ServerMessage[], state: TranscriptState = initialState,
 
 const snapshot: ServerMessage = {
   type: "snapshot",
-  meeting: { id: "m", title: null, status: "live", startedAtMs: 0 },
+  meeting: {
+    id: "m",
+    title: null,
+    status: "live",
+    startedAtMs: 0,
+    spendCents: 0,
+    spendCapCents: 500,
+  },
   utterances: [final("a", 1)],
   capture: { state: "live" },
   isOwner: true,
+  flags: [],
 };
 
 const partial = (key: string, text: string, startSec = 5): ServerMessage => ({
@@ -91,5 +99,43 @@ describe("transcript state", () => {
     const state = apply([snapshot, partial("b", "old")], initialState, 1_000);
     expect(dropStalePartials(state, 10_000).partials).toHaveProperty("b");
     expect(dropStalePartials(state, 20_000).partials).toEqual({});
+  });
+
+  it("adds flags, appends streamed answer text, and replaces a flag on status changes", () => {
+    const flag: FlagView = {
+      id: "f1",
+      kind: "answer",
+      mode: "last_30s",
+      status: "queued",
+      createdBy: "Ana",
+      note: null,
+      utteranceIds: [1],
+      windowStartSec: 0,
+      windowEndSec: 2,
+      result: null,
+      error: null,
+      model: "claude-sonnet-5-5",
+      latencyFirstTokenMs: null,
+      costCents: null,
+      createdAtMs: 0,
+    };
+    let state = apply([
+      snapshot,
+      { type: "flag_refused", message: "Too many flags" },
+      { type: "flag_created", flag },
+      { type: "flag_status", flag: { ...flag, status: "running" } },
+      { type: "answer_token", flagId: "f1", text: "About " },
+      { type: "answer_token", flagId: "f1", text: "120." },
+    ]);
+    expect(state.flagRefused).toBeNull();
+    expect(state.flags).toEqual([{ ...flag, status: "running", result: "About 120." }]);
+    state = apply(
+      [{ type: "flag_status", flag: { ...flag, status: "done", result: "About 120 a minute." } }],
+      state,
+    );
+    expect(state.flags.map((f) => [f.status, f.result])).toEqual([["done", "About 120 a minute."]]);
+    expect(apply([{ type: "flag_refused", message: "Spend cap" }], state).flagRefused).toBe(
+      "Spend cap",
+    );
   });
 });

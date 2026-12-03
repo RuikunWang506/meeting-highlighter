@@ -22,6 +22,9 @@ pnpm install
 cp .env.example .env        # then fill in AI_API_KEY
 ```
 
+No API key (or no credit) yet? Set `AI_PROVIDER=fake` in `.env`: flags then get
+canned answers that quote the flagged lines, with no API call and no cost.
+
 The database is created at `data/meeting-highlighter.sqlite` on first start
 (set `DATABASE_PATH` in `.env` to use another file). Migrations run on every start.
 
@@ -58,6 +61,26 @@ Most of those echoes are filtered out, but not all.
 
 Latency (speech to text on screen, per word) shows at the bottom of the panel
 and is logged to `data/latency.jsonl`. `pnpm latency` summarizes the last meeting.
+
+## Flags: Answer and Do
+
+In a meeting's panel:
+
+- Press **A** (or the Answer button) to ask AI about the last 30 s, or **D** (Do)
+  to have it draft what was asked for. "Last 30 s" ends at the latest thing said.
+- For a precise flag, click lines to select them (shift-click for a range), then
+  press A or D. Esc clears the selection. Auto-scroll pauses while lines are selected.
+- Add an optional note first (Enter in the note field flags as Answer).
+
+Answers stream into the Flags list for everyone in the meeting. Claude gets the
+flagged lines, about 2 minutes before them, the meeting's project context and
+your note; never the whole transcript. Limits: 10 flags per person per minute,
+3 AI calls at once per meeting, and a spend cap per meeting (default $5, see
+`DEFAULT_SPEND_CAP_CENTS`). Time to first answer text is logged per flag;
+`pnpm latency` shows it next to the transcript latency.
+
+With the Anthropic API, a request the model declines for policy reasons is
+retried on Anthropic's default fallback model (server-side fallback).
 
 ## Replay a transcript
 

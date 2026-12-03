@@ -28,10 +28,11 @@ const descriptions = {
   helper: "speech → helper printed the line (on-device transcription)",
   server: "speech → server sent it to the panels",
   panel: "speech → text on the owner's screen (target: median ≤ 2000 ms)",
+  answer: "Answer flag → first answer text, per flag (target: median < 3000 ms)",
 };
 
 console.log(`Meeting ${meetingId}: ${lines} lines with word times\n`);
-console.log("Per-word latency, ms");
+console.log("Latency, ms (per word; answer: per flag)");
 for (const stage of LATENCY_STAGES) {
   const s = stages[stage];
   console.log(

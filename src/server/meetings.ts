@@ -1,7 +1,7 @@
 // Meeting endpoints and the panel's WebSocket.
 //
 // Access:
-// - Anyone with the meeting's panel token can watch (and, from M4, flag).
+// - Anyone with the meeting's panel token can watch and flag.
 // - Only the owner (a request from this computer, not through a tunnel) can
 //   create meetings, start or stop capture, send lines and end the meeting.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -13,14 +13,14 @@ import {
   type CreateMeetingResponse,
   clientMessageSchema,
   createMeetingBodySchema,
-  type MeetingView,
 } from "../shared/messages.js";
 import { CaptureBusyError, type CaptureController } from "./capture.js";
 import type { Db } from "./db/client.js";
 import { type Meeting, meetings, utterances } from "./db/schema.js";
+import type { FlagService } from "./flags.js";
 import type { Ingest } from "./ingest.js";
 import type { LatencyLog } from "./latency.js";
-import { type MeetingHub, toUtteranceView } from "./live.js";
+import { type MeetingHub, toMeetingView, toUtteranceView } from "./live.js";
 
 export type MeetingRoutesOptions = {
   db: Db;
@@ -28,6 +28,7 @@ export type MeetingRoutesOptions = {
   hub: MeetingHub;
   capture: CaptureController;
   latency: LatencyLog;
+  flags: FlagService;
   /** Where the panel is served, e.g. http://localhost:5173 in development. */
   panelUrl: string;
   defaultSpendCapCents: number;
@@ -43,6 +44,17 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
  */
 export function isLocalRequest(request: FastifyRequest): boolean {
   return LOOPBACK.has(request.ip ?? "") && request.headers["x-forwarded-for"] === undefined;
+}
+
+/**
+ * Who is flagging, for the rate limit: their address (the real one behind a
+ * tunnel, from X-Forwarded-For) plus the display name they chose.
+ */
+function participantKey(request: FastifyRequest, displayName: string): string {
+  const forwarded = request.headers["x-forwarded-for"];
+  const address =
+    (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined) || request.ip;
+  return `${address}|${displayName.toLowerCase()}`;
 }
 
 /** Compares tokens in constant time, so response timing reveals nothing about the secret. */
@@ -61,19 +73,10 @@ function requestToken(request: FastifyRequest): string | undefined {
   return typeof query?.t === "string" ? query.t : undefined;
 }
 
-export function toMeetingView(meeting: Meeting): MeetingView {
-  return {
-    id: meeting.id,
-    title: meeting.title,
-    status: meeting.status,
-    startedAtMs: meeting.startedAt.getTime(),
-  };
-}
-
 const linesBodySchema = z.union([z.unknown(), z.array(z.unknown()).max(1000)]);
 
 export async function registerMeetingRoutes(app: FastifyInstance, options: MeetingRoutesOptions) {
-  const { db, ingest, hub, capture, latency } = options;
+  const { db, ingest, hub, capture, latency, flags } = options;
 
   async function findMeeting(id: string): Promise<Meeting | undefined> {
     const [meeting] = await db.select().from(meetings).where(eq(meetings.id, id));
@@ -211,6 +214,18 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       if (message.type === "latency_sample" && isOwner) {
         latency.add(meeting.id, "panel", message.sourceKey, message.latenciesMs);
       }
+      if (message.type === "create_flag") {
+        flags
+          .create(meeting.id, message, participantKey(request, message.display_name))
+          .then((result) => {
+            // Everyone gets flag_created from the service; only a refusal needs a reply here.
+            if (!result.ok) hub.send(socket, { type: "flag_refused", message: result.message });
+          })
+          .catch((error) => {
+            request.log.error(error, "create_flag failed");
+            hub.send(socket, { type: "flag_refused", message: "The flag could not be saved." });
+          });
+      }
     });
 
     hub.join(meeting.id, socket);
@@ -225,6 +240,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       utterances: stored.map((utterance) => toUtteranceView(utterance)),
       capture: hub.captureStatus(meeting.id),
       isOwner,
+      flags: await flags.list(meeting.id),
     });
   });
 }

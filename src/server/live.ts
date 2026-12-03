@@ -1,8 +1,24 @@
 // Keeps track of the panels connected to each meeting and sends them messages.
 import type { WebSocket } from "ws";
-import type { CaptureStatus, ServerMessage, UtteranceView } from "../shared/messages.js";
-import type { Utterance } from "./db/schema.js";
+import type {
+  CaptureStatus,
+  MeetingView,
+  ServerMessage,
+  UtteranceView,
+} from "../shared/messages.js";
+import type { Meeting, Utterance } from "./db/schema.js";
 import type { Ingest } from "./ingest.js";
+
+export function toMeetingView(meeting: Meeting): MeetingView {
+  return {
+    id: meeting.id,
+    title: meeting.title,
+    status: meeting.status,
+    startedAtMs: meeting.startedAt.getTime(),
+    spendCents: meeting.spendCents,
+    spendCapCents: meeting.spendCapCents,
+  };
+}
 
 export function toUtteranceView(utterance: Utterance, wordEndsSec?: number[]): UtteranceView {
   return {

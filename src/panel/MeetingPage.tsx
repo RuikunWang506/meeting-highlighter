@@ -1,15 +1,37 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CaptureStatus, MeetingView } from "../shared/messages.js";
+import type { FlagKind } from "../shared/types.js";
+import { FlagBar, FlagList, KIND_STYLE, useDisplayName } from "./Flags.js";
+import { createFlagMessage, flaggedLines, toggleSelection } from "./flagInput.js";
 import { type Row, rows as toRows } from "./transcriptState.js";
 import { type Connection, ownerAction, useMeeting } from "./useMeeting.js";
 
 type Props = { meetingId: string; token: string };
 
 export function MeetingPage({ meetingId, token }: Props) {
-  const { state, connection, latency } = useMeeting(meetingId, token);
+  const { state, connection, latency, send } = useMeeting(meetingId, token);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { meeting, capture, isOwner } = state;
+  const [displayName, setDisplayName] = useDisplayName(isOwner ? "Host" : "Guest");
+  // Lines picked for a precise flag, and the last one clicked (for shift-click ranges).
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [lastClicked, setLastClicked] = useState<number | null>(null);
+  const rows = toRows(state);
+  const flagged = useMemo(() => flaggedLines(state.flags), [state.flags]);
+
+  function flag(kind: FlagKind, note: string) {
+    send(createFlagMessage(kind, selected, note, displayName));
+    setSelected(new Set());
+  }
+
+  function clickLine(id: number, shift: boolean) {
+    const orderedIds = state.utterances.map((u) => u.id);
+    setSelected((current) =>
+      toggleSelection(current, id, { shift, lastClickedId: lastClicked, orderedIds }),
+    );
+    setLastClicked(id);
+  }
 
   async function run(action: "capture/start" | "capture/stop" | "end") {
     setBusy(true);
@@ -31,6 +53,15 @@ export function MeetingPage({ meetingId, token }: Props) {
     <div className="flex h-screen flex-col text-slate-900">
       <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3">
         <h1 className="mr-auto text-lg font-semibold">{meeting?.title || "Meeting"}</h1>
+        {isOwner && meeting && (
+          <span
+            className="text-xs text-slate-500"
+            title="AI cost of this meeting's flags, and the cap"
+          >
+            AI ${(meeting.spendCents / 100).toFixed(2)} of $
+            {(meeting.spendCapCents / 100).toFixed(2)}
+          </span>
+        )}
         <StatusPill capture={capture} meeting={meeting} connection={connection} />
         {isOwner && !ended && (
           <>
@@ -85,14 +116,27 @@ export function MeetingPage({ meetingId, token }: Props) {
         </Banner>
       )}
 
-      <Transcript rows={toRows(state)} />
-
-      {isOwner && latency.n > 0 && (
-        <footer className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
-          Speech to screen, per word: median {latency.medianMs} ms · p90 {latency.p90Ms} ms ·{" "}
-          {latency.n} words
-        </footer>
-      )}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Transcript rows={rows} selected={selected} flagged={flagged} onLineClick={clickLine} />
+          <FlagBar
+            selectedCount={selected.size}
+            disabled={connection !== "open" || ended || rows.length === 0}
+            refused={state.flagRefused}
+            displayName={displayName}
+            onDisplayName={setDisplayName}
+            onFlag={flag}
+            onClearSelection={() => setSelected(new Set())}
+          />
+          {isOwner && latency.n > 0 && (
+            <footer className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
+              Speech to screen, per word: median {latency.medianMs} ms · p90 {latency.p90Ms} ms ·{" "}
+              {latency.n} words
+            </footer>
+          )}
+        </div>
+        <FlagList flags={state.flags} />
+      </div>
     </div>
   );
 }
@@ -149,7 +193,13 @@ function formatTime(seconds: number): string {
  * The transcript. It follows new lines (auto-scroll) unless you have scrolled
  * up to read, or are selecting text; "Jump to latest" turns following back on.
  */
-function Transcript({ rows }: { rows: Row[] }) {
+function Transcript(props: {
+  rows: Row[];
+  selected: ReadonlySet<number>;
+  flagged: Map<number, Set<FlagKind>>;
+  onLineClick: (id: number, shift: boolean) => void;
+}) {
+  const { rows, selected, flagged, onLineClick } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const [selecting, setSelecting] = useState(false);
@@ -173,8 +223,10 @@ function Transcript({ rows }: { rows: Row[] }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: rows is the trigger, not a value used inside.
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (container && following && !selecting) container.scrollTop = container.scrollHeight;
-  }, [rows, following, selecting]);
+    if (container && following && !selecting && selected.size === 0) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [rows, following, selecting, selected]);
 
   function onScroll() {
     const container = containerRef.current;
@@ -184,7 +236,8 @@ function Transcript({ rows }: { rows: Row[] }) {
     setFollowing(distanceFromBottom < 48);
   }
 
-  const paused = !following || selecting;
+  // Picking lines for a flag also pauses auto-scroll, so they don't move away.
+  const paused = !following || selecting || selected.size > 0;
   return (
     <div className="relative flex-1 overflow-hidden">
       <div ref={containerRef} onScroll={onScroll} className="h-full overflow-y-auto px-4 py-3">
@@ -192,19 +245,49 @@ function Transcript({ rows }: { rows: Row[] }) {
           <p className="text-slate-400">No transcript yet. Lines appear here as people speak.</p>
         )}
         <ul className="space-y-2">
-          {rows.map((row) => (
-            <li key={row.sourceKey} className="flex gap-3 leading-relaxed">
-              <span className="w-10 shrink-0 pt-0.5 text-right text-xs tabular-nums text-slate-400">
-                {formatTime(row.startSec)}
-              </span>
-              <span
-                className={`w-14 shrink-0 text-sm font-medium ${row.speaker === "Me" ? "text-sky-700" : "text-emerald-700"}`}
+          {rows.map((row) => {
+            // Only final lines (they have an id) can be selected or flagged.
+            const id = "id" in row ? row.id : null;
+            const isSelected = id !== null && selected.has(id);
+            const kinds = id !== null ? flagged.get(id) : undefined;
+            // A line flagged as both shows the Answer colour.
+            const kind = kinds?.has("answer") ? "answer" : kinds?.has("do") ? "do" : null;
+            let look = "border-transparent";
+            if (isSelected) look = "border-sky-500 bg-sky-100";
+            else if (kind) look = KIND_STYLE[kind].line;
+            return (
+              <li
+                key={row.sourceKey}
+                className={`flex gap-3 rounded-r border-l-4 py-0.5 pr-1 leading-relaxed ${look} ${id !== null ? "cursor-pointer hover:bg-slate-50" : ""}`}
+                onMouseDown={(event) => {
+                  // Shift-click would otherwise extend a text selection instead of selecting lines.
+                  if (event.shiftKey && id !== null) event.preventDefault();
+                }}
+                onClick={(event) => {
+                  // Don't treat the end of a text selection (drag) as a click.
+                  if (id === null || !document.getSelection()?.isCollapsed) return;
+                  onLineClick(id, event.shiftKey);
+                }}
+                onKeyDown={(event) => {
+                  if (id !== null && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    onLineClick(id, event.shiftKey);
+                  }
+                }}
+                tabIndex={id !== null ? 0 : undefined}
               >
-                {row.speaker}
-              </span>
-              <span className={row.isFinal ? "" : "italic text-slate-400"}>{row.text}</span>
-            </li>
-          ))}
+                <span className="w-10 shrink-0 pt-0.5 text-right text-xs tabular-nums text-slate-400">
+                  {formatTime(row.startSec)}
+                </span>
+                <span
+                  className={`w-14 shrink-0 text-sm font-medium ${row.speaker === "Me" ? "text-sky-700" : "text-emerald-700"}`}
+                >
+                  {row.speaker}
+                </span>
+                <span className={row.isFinal ? "" : "italic text-slate-400"}>{row.text}</span>
+              </li>
+            );
+          })}
         </ul>
       </div>
       {paused && rows.length > 0 && (
@@ -216,7 +299,7 @@ function Transcript({ rows }: { rows: Row[] }) {
           }}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-1.5 text-sm text-white shadow"
         >
-          {selecting ? "Auto-scroll paused while selecting" : "Jump to latest"}
+          {selecting || selected.size > 0 ? "Auto-scroll paused while selecting" : "Jump to latest"}
         </button>
       )}
     </div>
