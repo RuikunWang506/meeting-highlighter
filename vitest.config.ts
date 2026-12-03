@@ -4,8 +4,14 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    // The parked Recall source isn't tested until it's revived in M5.
-    exclude: [...configDefaults.exclude, "src/server/sources/recall/**"],
+    // Parked Recall code (old Postgres design) isn't tested; events.ts and
+    // lines.ts, which map Recall events to TranscriptLines, are.
+    exclude: [
+      ...configDefaults.exclude,
+      "src/server/sources/recall/replay.test.ts",
+      "src/server/sources/recall/verify.test.ts",
+      "src/server/sources/recall/webhook.test.ts",
+    ],
     environment: "node",
   },
 });

@@ -18,6 +18,17 @@
     "noEmit": true
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"],
-  // The parked Recall source isn't type-checked until it's revived in M5.
-  "exclude": ["src/server/sources/recall"]
+  // Parked Recall code (old Postgres design) isn't type-checked. events.ts and
+  // lines.ts are live: they map Recall events to TranscriptLines (M5).
+  "exclude": [
+    "src/server/sources/recall/cli",
+    "src/server/sources/recall/fixtures.ts",
+    "src/server/sources/recall/replay.ts",
+    "src/server/sources/recall/replay.test.ts",
+    "src/server/sources/recall/store.ts",
+    "src/server/sources/recall/verify.ts",
+    "src/server/sources/recall/verify.test.ts",
+    "src/server/sources/recall/webhook.ts",
+    "src/server/sources/recall/webhook.test.ts"
+  ]
 }

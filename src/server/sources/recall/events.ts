@@ -2,7 +2,11 @@
 // zod drops fields we don't list, so these schemas only describe what we read.
 // The full raw payload is still saved to fixtures/.
 import { z } from "zod";
-import type { MeetingStatus } from "../../shared/types.js";
+
+// The meeting statuses of the old Recall-bot design (before local capture). The
+// current meetings table has only created/live/ended; mapping these onto it is
+// left for when the bot adapter is wired in.
+type BotMeetingStatus = "joining" | "live" | "ended" | "failed";
 
 /** Participant id Recall uses for the bot's own output audio. Never stored. */
 export const BOT_AUDIO_PARTICIPANT_ID = 2147483647;
@@ -90,7 +94,7 @@ export function toUtterance(event: TranscriptEvent): UtteranceFields | null {
 // Bot status events arrive through the dashboard (Svix) webhook. We go by the
 // event name, because the values of data.data.code aren't confirmed.
 // Events not listed here (e.g. recording_permission_denied) don't change the status.
-const MEETING_STATUS_BY_BOT_EVENT: Record<string, MeetingStatus> = {
+const MEETING_STATUS_BY_BOT_EVENT: Record<string, BotMeetingStatus> = {
   "bot.joining_call": "joining",
   "bot.in_waiting_room": "joining",
   "bot.in_call_not_recording": "joining",
@@ -101,6 +105,6 @@ const MEETING_STATUS_BY_BOT_EVENT: Record<string, MeetingStatus> = {
   "bot.fatal": "failed",
 };
 
-export function meetingStatusForBotEvent(event: string): MeetingStatus | undefined {
+export function meetingStatusForBotEvent(event: string): BotMeetingStatus | undefined {
   return MEETING_STATUS_BY_BOT_EVENT[event];
 }

@@ -3,6 +3,8 @@
 // - createAnthropicClient: the real API through @anthropic-ai/sdk. With
 //   AI_BASE_URL empty it talks to Anthropic; with AI_BASE_URL set it talks to an
 //   Anthropic-compatible API such as DeepSeek (https://api.deepseek.com/anthropic).
+//   AI_PROVIDER=ollama uses a local Ollama (its Anthropic-compatible /v1/messages
+//   at http://localhost:11434): fully private, nothing leaves the computer.
 // - createFakeAiClient: canned answers, no network, no cost (AI_PROVIDER=fake, tests).
 //
 // Prompt caching: the system prompt and the meeting's project context come
@@ -34,6 +36,8 @@ export type AiUsage = {
   cacheReadTokens: number;
   /** Input tokens written to the cache (a little more than normal input). */
   cacheWriteTokens: number;
+  /** Web searches the model ran (AI_WEB_SEARCH), charged per search. */
+  webSearches?: number;
 };
 
 export type AiResult = {
@@ -68,29 +72,43 @@ export class AiRefusalError extends Error {
 const MAX_TOKENS: Record<AiTask, number> = { answer: 4096, do: 16_000, summary: 2048 };
 const EFFORT: Record<AiTask, "low" | "high"> = { answer: "low", do: "high", summary: "low" };
 
+/** At most this many web searches per flag (AI_WEB_SEARCH). */
+const WEB_SEARCH_MAX_USES = 3;
+/** A paused turn (long server-side tool use) is continued at most this many times. */
+const MAX_CONTINUATIONS = 3;
+
 // The beta Messages API is used for Anthropic because it takes `fallbacks` (below).
 type StreamParams = Parameters<Anthropic["beta"]["messages"]["stream"]>[0];
 
 /**
- * The request body for one call. `compatible` is true for an Anthropic-compatible
- * API (AI_BASE_URL set), which gets only the standard fields.
- * Exported so tests can check it without calling an API.
+ * Which API we talk to, which decides the fields we may send:
+ * - "anthropic": everything (caching, effort, refusal fallback),
+ * - "compatible": another provider's Anthropic-compatible API (DeepSeek): standard fields,
+ * - "ollama": a local Ollama: standard fields without cache_control (not supported).
+ */
+export type ApiFlavor = "anthropic" | "compatible" | "ollama";
+
+/**
+ * The request body for one call. Exported so tests can check it without calling an API.
  */
 export function buildParams(
   request: AiRequest,
-  { compatible }: { compatible: boolean },
+  flavor: ApiFlavor,
+  { webSearch = false }: { webSearch?: boolean } = {},
 ): StreamParams {
+  // Ollama has no prompt caching, so it gets no cache_control marks.
+  const cache = flavor === "ollama" ? {} : { cache_control: { type: "ephemeral" as const } };
   // A cache_control mark caches everything up to and including that block. Two
   // marks: the system prompt alone (same in every meeting), and the system prompt
   // plus this meeting's context.
   const system: Anthropic.Beta.BetaTextBlockParam[] = [
-    { type: "text", text: request.system, cache_control: { type: "ephemeral" } },
+    { type: "text", text: request.system, ...cache },
   ];
   if (request.projectContext?.trim()) {
     system.push({
       type: "text",
       text: `Project context from the meeting owner:\n\n${request.projectContext.trim()}`,
-      cache_control: { type: "ephemeral" },
+      ...cache,
     });
   }
   const params: StreamParams = {
@@ -100,9 +118,10 @@ export function buildParams(
     messages: [{ role: "user", content: request.user }],
   };
 
-  if (compatible) {
-    // DeepSeek: turn thinking off for quick answers (CLAUDE.md). Other fields
-    // below are Anthropic-only and are left out.
+  // Ollama: the model's own defaults. The fields below are Anthropic-only.
+  if (flavor === "ollama") return params;
+  if (flavor === "compatible") {
+    // DeepSeek: turn thinking off for quick answers (CLAUDE.md).
     if (request.task === "answer") params.thinking = { type: "disabled" };
     return params;
   }
@@ -114,45 +133,74 @@ export function buildParams(
   // default fallback model instead of failing the flag.
   params.betas = ["server-side-fallback-2026-07-01"];
   params.fallbacks = "default";
+  // AI_WEB_SEARCH: Answer and Do flags may search the web (run by Anthropic; a few
+  // searches at most, each costs extra). The summary never searches.
+  if (webSearch && request.task !== "summary") {
+    params.tools = [
+      { type: "web_search_20260209", name: "web_search", max_uses: WEB_SEARCH_MAX_USES },
+    ];
+  }
   return params;
 }
 
+/** Ollama's address when AI_BASE_URL isn't set. */
+export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
+
 export function createAnthropicClient(
-  settings: Pick<Settings, "AI_API_KEY" | "AI_BASE_URL">,
+  settings: Pick<Settings, "AI_API_KEY" | "AI_BASE_URL" | "AI_PROVIDER"> & {
+    AI_WEB_SEARCH?: boolean;
+  },
 ): AiClient {
+  const ollama = settings.AI_PROVIDER === "ollama";
   const client = new Anthropic({
-    apiKey: settings.AI_API_KEY,
+    // A local Ollama ignores the key, but the SDK wants one.
+    apiKey: settings.AI_API_KEY ?? (ollama ? "ollama" : undefined),
     // undefined means the SDK's default, the Anthropic API.
-    baseURL: settings.AI_BASE_URL || undefined,
+    baseURL: settings.AI_BASE_URL || (ollama ? OLLAMA_DEFAULT_URL : undefined),
   });
-  const compatible = Boolean(settings.AI_BASE_URL);
+  const flavor: ApiFlavor = ollama ? "ollama" : settings.AI_BASE_URL ? "compatible" : "anthropic";
 
   return {
     async stream(request, onText, signal) {
-      const stream = client.beta.messages.stream(buildParams(request, { compatible }), { signal });
-      // Text arrives as content_block_delta events with a text_delta. Thinking
-      // has its own delta type and is not shown.
-      for await (const event of stream) {
-        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-          onText(event.delta.text);
-        }
-      }
-      const message = await stream.finalMessage();
-      if (message.stop_reason === "refusal") throw new AiRefusalError();
-      const text = message.content
-        .map((block) => (block.type === "text" ? block.text : ""))
-        .join("");
-      const usage = message.usage;
-      return {
-        text,
-        model: message.model,
-        usage: {
-          inputTokens: usage.input_tokens,
-          outputTokens: usage.output_tokens,
-          cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-          cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
-        },
+      const webSearch = flavor === "anthropic" && Boolean(settings.AI_WEB_SEARCH);
+      const params = buildParams(request, flavor, { webSearch });
+      let text = "";
+      let model = request.model;
+      const usage: Required<AiUsage> = {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        webSearches: 0,
       };
+      // Usually one round. With web search, a long server-side turn can stop with
+      // "pause_turn"; sending the reply so far back makes the server continue it.
+      for (let round = 0; round <= MAX_CONTINUATIONS; round++) {
+        const stream = client.beta.messages.stream(params, { signal });
+        // Text arrives as content_block_delta events with a text_delta. Thinking
+        // and search results have their own block types and are not shown.
+        for await (const event of stream) {
+          if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+            onText(event.delta.text);
+          }
+        }
+        const message = await stream.finalMessage();
+        if (message.stop_reason === "refusal") throw new AiRefusalError();
+        text += message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+        model = message.model;
+        usage.inputTokens += message.usage.input_tokens;
+        usage.outputTokens += message.usage.output_tokens;
+        usage.cacheReadTokens += message.usage.cache_read_input_tokens ?? 0;
+        usage.cacheWriteTokens += message.usage.cache_creation_input_tokens ?? 0;
+        usage.webSearches += message.usage.server_tool_use?.web_search_requests ?? 0;
+        if (message.stop_reason !== "pause_turn") break;
+        // Continue: the same user message, then the paused assistant turn.
+        params.messages = [
+          { role: "user", content: request.user },
+          { role: "assistant", content: message.content },
+        ];
+      }
+      return { text, model, usage };
     },
   };
 }
@@ -209,6 +257,7 @@ export function createFakeAiClient(options: FakeAiOptions = {}): AiClient {
 
 /** The client chosen by AI_PROVIDER. */
 export function createAiClient(settings: Settings): AiClient {
+  // The fake client never searches; createAnthropicClient uses AI_WEB_SEARCH for Anthropic only.
   return settings.AI_PROVIDER === "fake" ? createFakeAiClient() : createAnthropicClient(settings);
 }
 
@@ -228,6 +277,8 @@ export const DEFAULT_PRICES: Record<string, ModelPrice> = {
 
 /** Writing to the cache costs 25% more than normal input (5-minute cache). */
 const CACHE_WRITE_FACTOR = 1.25;
+/** Web search costs $10 per 1,000 searches: 1 cent each. */
+const WEB_SEARCH_CENTS = 1;
 
 /**
  * What one call cost, in US cents. A model with no known price is charged at
@@ -250,7 +301,7 @@ export function costCents(
       usage.cacheReadTokens * price.cached_input +
       usage.outputTokens * price.output) /
     1_000_000;
-  return dollars * 100;
+  return dollars * 100 + (usage.webSearches ?? 0) * WEB_SEARCH_CENTS;
 }
 
 /** A short message for the panel that says what went wrong and what to do. */

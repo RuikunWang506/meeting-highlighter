@@ -1,4 +1,10 @@
-# Recall.ai source (parked until M5)
+# Recall.ai source (partly revived in M5)
+
+**M5 (3 Dec 2026):** `events.ts` and the new `lines.ts` are live again: `recallEventToLine`
+turns Recall transcript webhook events into `TranscriptLine`s (speaker names from Recall),
+tested by feeding `sample/standup.jsonl` through ingest (`lines.test.ts`). Still parked: the
+webhook route, signature check and fixture replay below, which need a public URL, a Recall
+account and its webhook secret to wire in and test.
 
 Unfinished code for a Recall.ai meeting-bot source, written before the switch to
 local Mac capture (see "Direction change" in `CLAUDE.md`). It was moved here

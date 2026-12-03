@@ -40,7 +40,17 @@ const capture = new CaptureController({
 
 // Flags and their AI calls. AI_PRICES in .env adds to or overrides the built-in prices.
 const ai = createAiClient(settings);
-const prices = { ...DEFAULT_PRICES, ...settings.AI_PRICES };
+// A local Ollama model costs nothing (AI_PRICES can still say otherwise).
+const localModels =
+  settings.AI_PROVIDER === "ollama"
+    ? Object.fromEntries(
+        [settings.AI_MODEL_ANSWER, settings.AI_MODEL_DO, settings.AI_MODEL_SUMMARY].map((model) => [
+          model,
+          { input: 0, cached_input: 0, output: 0 },
+        ]),
+      )
+    : {};
+const prices = { ...DEFAULT_PRICES, ...localModels, ...settings.AI_PRICES };
 const flags = new FlagService({
   db,
   hub,

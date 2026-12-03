@@ -25,6 +25,10 @@ cp .env.example .env        # then fill in AI_API_KEY
 No API key (or no credit) yet? Set `AI_PROVIDER=fake` in `.env`: flags then get
 canned answers that quote the flagged lines, with no API call and no cost.
 
+Fully private instead: with [Ollama](https://ollama.com) running, set
+`AI_PROVIDER=ollama` and the three `AI_MODEL_*` to local models (for example
+`llama3.2`). Nothing then leaves your computer, and it costs nothing.
+
 The database is created at `data/meeting-highlighter.sqlite` on first start
 (set `DATABASE_PATH` in `.env` to use another file). Migrations run on every start.
 

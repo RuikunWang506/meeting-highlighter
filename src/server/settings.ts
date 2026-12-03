@@ -59,15 +59,22 @@ const settingsFields = z.object({
 
   // "anthropic": a real API (Anthropic, or DeepSeek through AI_BASE_URL).
   // "fake": canned answers with no API call and no cost, for trying the app and for tests.
-  AI_PROVIDER: z.enum(["anthropic", "fake"]).default("anthropic"),
+  // "ollama": a local Ollama model (fully private, free); set AI_MODEL_* to Ollama model names.
+  AI_PROVIDER: z.enum(["anthropic", "ollama", "fake"]).default("anthropic"),
   // Empty AI_BASE_URL means the Anthropic API.
   AI_BASE_URL: optionalString.pipe(z.url().optional()),
-  // Required unless AI_PROVIDER=fake (checked below).
+  // Required for AI_PROVIDER=anthropic (checked below).
   AI_API_KEY: optionalString,
   AI_MODEL_ANSWER: optionalString.transform((v) => v ?? "claude-sonnet-5-5"),
   AI_MODEL_DO: optionalString.transform((v) => v ?? "claude-opus-5-5"),
   AI_MODEL_SUMMARY: optionalString.transform((v) => v ?? "claude-haiku-5-5"),
   AI_PRICES: aiPricesSchema,
+  // Let Answer and Do flags search the web (Anthropic only; $10 per 1,000 searches,
+  // at most 3 per flag). Search queries are made from the flagged text.
+  AI_WEB_SEARCH: z
+    .enum(["true", "false", ""])
+    .default("false")
+    .transform((value) => value === "true"),
 
   DEFAULT_SPEND_CAP_CENTS: z.coerce.number().int().positive().default(500),
   TRANSCRIPT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
@@ -81,6 +88,19 @@ const settingsSchema = settingsFields.superRefine((settings, ctx) => {
       path: ["AI_API_KEY"],
       message: "is required (or set AI_PROVIDER=fake to try the app without an API)",
     });
+  }
+  // Ollama can't run Claude models: the model names must be changed too.
+  if (settings.AI_PROVIDER === "ollama") {
+    for (const key of ["AI_MODEL_ANSWER", "AI_MODEL_DO", "AI_MODEL_SUMMARY"] as const) {
+      if (settings[key].startsWith("claude-")) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message:
+            "must be an Ollama model with AI_PROVIDER=ollama (e.g. llama3.2; see `ollama list`)",
+        });
+      }
+    }
   }
 });
 

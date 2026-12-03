@@ -12,6 +12,8 @@ describe("loadSettings", () => {
     expect(settings.AI_MODEL_SUMMARY).toBe("claude-haiku-5-5");
     expect(settings.AI_PRICES).toEqual({});
     expect(settings.DEFAULT_SPEND_CAP_CENTS).toBe(500);
+    expect(settings.AI_WEB_SEARCH).toBe(false);
+    expect(loadSettings({ AI_API_KEY: "k", AI_WEB_SEARCH: "true" }).AI_WEB_SEARCH).toBe(true);
   });
 
   it("treats empty values from .env as not set", () => {
@@ -49,6 +51,17 @@ describe("loadSettings", () => {
     expect(settings.AI_PROVIDER).toBe("fake");
     expect(settings.AI_API_KEY).toBeUndefined();
     expect(() => loadSettings({ AI_PROVIDER: "openai" })).toThrow(/AI_PROVIDER/);
+  });
+
+  it("needs Ollama model names with the Ollama provider", () => {
+    expect(() => loadSettings({ AI_PROVIDER: "ollama" })).toThrow(/AI_MODEL_ANSWER/);
+    const settings = loadSettings({
+      AI_PROVIDER: "ollama",
+      AI_MODEL_ANSWER: "llama3.2",
+      AI_MODEL_DO: "qwen2.5-coder:7b",
+      AI_MODEL_SUMMARY: "llama3.2",
+    });
+    expect(settings.AI_API_KEY).toBeUndefined();
   });
 
   it("never includes secret values in the error message", () => {

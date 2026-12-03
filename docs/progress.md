@@ -294,8 +294,39 @@ while transcribing. Fixed: the share link box pushed the header buttons onto a s
 - The rate-limit key behind the tunnel is the real address from `X-Forwarded-For` plus the display name.
 - The recap is built from the database on request, so it is never out of date; the file is a copy for keeping.
 
-## Next: M5 (parts that are neither public nor irreversible)
+## M5, part 1: private and optional pieces (3 Dec 2026)
 
-Toward open source: a local Ollama option for fully private use, the first source adapters tested with
-fixtures, and the web search switch. Signing, notarizing, a public README/release and making the repo public
-are the owner's to do.
+Only the parts that are neither public nor irreversible.
+
+**What works**
+
+- **Local Ollama option** (`AI_PROVIDER=ollama`): Ollama's Anthropic-compatible `/v1/messages`
+  (checked in Ollama's docs) through the same client, with standard fields only (Ollama has no prompt
+  caching, so no `cache_control`). Local models cost nothing. Settings refuse Claude model names with this
+  provider. **Tried for real** with the local `llama3.2` (Ollama 0.17): an Answer prompt streamed a correct
+  answer ("429 Too Many Requests"); first text after 5.8 s cold (model loading), **288–310 ms warm**.
+- **Web search switch** (`AI_WEB_SEARCH=true`, off by default): Answer and Do flags on Anthropic get the
+  `web_search_20260209` tool (max 3 searches), searches cost 1¢ each in the spend cap, and a paused turn
+  (`pause_turn`) is continued up to 3 times. Not tried against the real API (no credit yet).
+- **Recall adapter core**: `recallEventToLine` maps Recall transcript events to `TranscriptLine`s and is
+  tested by feeding the saved Recall sample through ingest. `events.ts` compiles and is tested again. The
+  webhook route stays parked (it needs a public URL, a Recall account and its secret).
+- `pnpm check` passes: 108 Vitest tests.
+
+**Not done, and why (the owner's call)**
+
+- **Packaging** (Tauri or Electron, signed and notarized): the choice of shell is a product decision, and
+  signing/notarizing needs the owner's Apple Developer account.
+- **Windows capture**: needs a Windows machine to build and test.
+- **Attendee/Vexa and Zoom RTMS adapters**: need those accounts or a self-hosted bot to get real event
+  samples; without real samples a mapping would be guesswork.
+- **Pushing Do drafts to GitHub after approval**: writes to outside systems; needs the owner to decide the
+  approval flow and which repo/token.
+- **Public README, release, making the repo public**: public and irreversible.
+
+## Still pending for the owner
+
+1. **Push to GitHub**: the M3, M4 and M5 commits are on local `main` but not pushed (see the note in chat).
+2. Live capture test in a real call (M2).
+3. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true` (M5).
+4. A real Share test with your ngrok account (M4).

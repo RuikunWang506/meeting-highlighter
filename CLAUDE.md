@@ -125,7 +125,11 @@ All AI calls go through `src/server/ai.ts`, which uses `@anthropic-ai/sdk` with 
   `claude-haiku-5-5`
 - `AI_PRICES`: per-million-token prices for input, cached input and output for each model, used for the spend cap
   (the Claude defaults are built into `ai.ts`; this adds or overrides)
-- `AI_PROVIDER`: `anthropic` (default) or `fake` (canned answers, no API call, no cost; for trying the app and tests)
+- `AI_PROVIDER`: `anthropic` (default), `ollama` (a local Ollama through its Anthropic-compatible API at
+  `http://localhost:11434`: fully private, free, no caching) or `fake` (canned answers, no API call, no cost; for
+  trying the app and tests)
+- `AI_WEB_SEARCH`: `true` lets Answer and Do flags use Anthropic's web search tool (max 3 searches per flag,
+  1¢ each, counted in the spend cap). Off by default; ignored for other providers.
 
 Put the system prompt and the meeting's `project_context` first and mark them for prompt caching. On DeepSeek,
 `cache_control` is ignored but repeated prompt beginnings are cached automatically; turn thinking off for Answer
