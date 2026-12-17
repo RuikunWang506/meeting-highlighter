@@ -93,7 +93,8 @@
         "NSMicrophoneUsageDescription": "Meeting Highlighter transcribes your microphone on this computer, so your words appear in the meeting transcript as \"Me\".",
         "NSAudioCaptureUsageDescription": "Meeting Highlighter transcribes the meeting audio (the other people) on this computer. Audio is never saved or sent anywhere.",
         "NSSpeechRecognitionUsageDescription": "Meeting Highlighter uses Apple's on-device speech recognition to turn meeting audio into text."
-      }
+      },
+      "icon": "build/icon.icns"
     }
   }
 }

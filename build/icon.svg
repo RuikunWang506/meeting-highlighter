@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img">
+  <title>Meeting Highlighter</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3730A3"/>
+      <stop offset="1" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FCD34D"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <!-- macOS icon grid: 824 x 824 tile centred on the 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>
+
+  <g transform="translate(0 36)">
+  <!-- transcript lines -->
+  <rect x="236" y="318" width="420" height="56" rx="28" fill="#E0E7FF" fill-opacity="0.55"/>
+  <!-- highlighter stroke, slightly slanted ends -->
+  <path d="M214 456 L770 444 Q786 444 786 460 L786 536 Q786 552 770 552 L214 564 Q198 564 198 548 L198 472 Q198 456 214 456 Z" fill="url(#hl)"/>
+  <rect x="236" y="482" width="500" height="56" rx="28" fill="#1E1B4B" fill-opacity="0.88"/>
+  <rect x="236" y="646" width="340" height="56" rx="28" fill="#E0E7FF" fill-opacity="0.55"/>
+
+  <!-- spark: the AI answer -->
+  <path d="M760 250 C768 300 784 316 834 324 C784 332 768 348 760 398 C752 348 736 332 686 324 C736 316 752 300 760 250 Z" fill="#FDE68A"/>
+  <path d="M672 650 C676 676 684 684 710 688 C684 692 676 700 672 726 C668 700 660 692 634 688 C660 684 668 676 672 650 Z" fill="#FDE68A" fill-opacity="0.85"/>
+</g>
+</svg>
