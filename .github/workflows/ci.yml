@@ -1,6 +1,8 @@
 # Runs on every push to main and every pull request:
 # - Linux: pnpm check (type check, Biome lint/format check, Vitest).
 # - macOS 26: builds and tests the Swift capture helper (it needs the macOS 26 SDK).
+# Actions are pinned to exact commits (the tag is in the comment), so a moved or
+# hijacked tag can't change what runs here.
 name: CI
 
 on:
@@ -22,8 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the token in .git/config for later steps (or dependencies) to read.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # The same pnpm as on the dev Mac (pnpm/action-setup doesn't document pnpm 12 support yet).
@@ -38,7 +43,10 @@ jobs:
     # macOS runners can queue for a while; this bounds the job itself, not the wait.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the token in .git/config for later steps (or dependencies) to read.
+          persist-credentials: false
       - run: swift --version
       - run: swift build -c release --package-path capture/mac
       - run: capture/mac/test.sh
