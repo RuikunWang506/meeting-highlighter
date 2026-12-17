@@ -60,10 +60,12 @@ export function MeetingPage({ meetingId, auth }: Props) {
     setBusy(false);
   }
 
-  if (connection === "not_found" || connection === "sharing_ended") {
+  if (connection === "not_found" || connection === "sharing_ended" || connection === "full") {
     return (
       <main className="mx-auto max-w-2xl p-6 text-slate-700">
-        {connection === "sharing_ended" ? (
+        {connection === "full" ? (
+          "This meeting already has as many guests as it allows. Ask the host, or try again later."
+        ) : connection === "sharing_ended" ? (
           "The host stopped sharing this meeting (or ended it)."
         ) : (
           <>

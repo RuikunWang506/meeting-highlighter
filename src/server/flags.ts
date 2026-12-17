@@ -3,7 +3,10 @@
 // streams the answer to every panel, and records tokens, cost and latency.
 //
 // Limits (CLAUDE.md, "Safety, privacy and cost"):
-// - at most 10 flags per participant per minute,
+// - at most 10 flags per participant (one open panel) per minute,
+// - at most 30 flags per minute from all guests of a meeting together, so
+//   opening more panels doesn't buy more flags,
+// - at most 20 flags waiting or running per meeting,
 // - at most 3 AI calls running at once per meeting (more wait their turn, "queued"),
 // - a spend cap per meeting: once reached, new flags are refused.
 //
@@ -56,6 +59,10 @@ export type FlagServiceOptions = {
   log?: (message: string) => void;
   maxRunningPerMeeting?: number;
   maxFlagsPerMinute?: number;
+  /** All guests of a meeting together, per minute. Default 30. */
+  maxGuestFlagsPerMinute?: number;
+  /** Flags waiting or running per meeting. Default 20. */
+  maxOpenFlags?: number;
   /**
    * How long a Do flag waits before it runs, so Claude also gets the rest of
    * the request (people keep talking after they flag). Default 30 s.
@@ -155,18 +162,40 @@ export class FlagService {
     return fresh;
   }
 
-  /** True if this participant may flag again now (and records the flag if so). */
-  private takeRateLimit(participantKey: string): boolean {
-    const limit = this.options.maxFlagsPerMinute ?? 10;
+  /** Flag times in the last minute for a key, with older ones (and empty keys) dropped. */
+  private recentFor(key: string): number[] {
     const since = this.now() - 60_000;
-    const recent = (this.recentFlags.get(participantKey) ?? []).filter((at) => at > since);
-    if (recent.length >= limit) {
-      this.recentFlags.set(participantKey, recent);
-      return false;
+    const recent = (this.recentFlags.get(key) ?? []).filter((at) => at > since);
+    if (recent.length === 0) this.recentFlags.delete(key);
+    else this.recentFlags.set(key, recent);
+    return recent;
+  }
+
+  /**
+   * True if this participant (and, for a guest, the meeting's guests together)
+   * may flag again now; records the flag if so.
+   */
+  private takeRateLimit(meetingId: string, participantKey: string, guest: boolean): boolean {
+    // Keep the map small: forget keys with nothing in the last minute.
+    if (this.recentFlags.size > 200)
+      for (const key of [...this.recentFlags.keys()]) this.recentFor(key);
+    const keys = [participantKey];
+    const limits = [this.options.maxFlagsPerMinute ?? 10];
+    if (guest) {
+      keys.push(`guests|${meetingId}`);
+      limits.push(this.options.maxGuestFlagsPerMinute ?? 30);
     }
-    recent.push(this.now());
-    this.recentFlags.set(participantKey, recent);
+    const recents = keys.map((key) => this.recentFor(key));
+    if (recents.some((recent, i) => recent.length >= (limits[i] ?? 0))) return false;
+    keys.forEach((key, i) => {
+      this.recentFlags.set(key, [...(recents[i] ?? []), this.now()]);
+    });
     return true;
+  }
+
+  /** Forget a participant's rate-limit history (their panel closed). */
+  forgetParticipant(participantKey: string) {
+    this.recentFlags.delete(participantKey);
   }
 
   private async findMeeting(id: string): Promise<Meeting | undefined> {
@@ -176,12 +205,14 @@ export class FlagService {
 
   /**
    * Creates a flag from a panel's create_flag message and starts its AI call.
-   * `participantKey` identifies the person for the rate limit.
+   * `participantKey` identifies the person (their open panel) for the rate limit;
+   * `guest` adds the meeting-wide guest limit.
    */
   async create(
     meetingId: string,
     input: CreateFlag,
     participantKey: string,
+    { guest = false }: { guest?: boolean } = {},
   ): Promise<CreateResult> {
     const meeting = await this.findMeeting(meetingId);
     if (!meeting) return { ok: false, message: "Meeting not found." };
@@ -229,9 +260,26 @@ export class FlagService {
       utteranceIds = inWindow.map((u) => u.id);
     }
 
+    const [open] = await this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(flagsTable)
+      .where(
+        and(eq(flagsTable.meetingId, meetingId), inArray(flagsTable.status, ["queued", "running"])),
+      );
+    const maxOpen = this.options.maxOpenFlags ?? 20;
+    if ((open?.n ?? 0) >= maxOpen) {
+      return {
+        ok: false,
+        message: `${maxOpen} flags are already waiting for AI. Wait for some to finish, then flag again.`,
+      };
+    }
+
     // Checked last, so a refused request (no lines, wrong ids) doesn't use up the limit.
-    if (!this.takeRateLimit(participantKey)) {
-      return { ok: false, message: "That's 10 flags in a minute. Wait a moment, then flag again." };
+    if (!this.takeRateLimit(meetingId, participantKey, guest)) {
+      return {
+        ok: false,
+        message: "Too many flags in the last minute. Wait a moment, then flag again.",
+      };
     }
 
     const [flag] = await this.db

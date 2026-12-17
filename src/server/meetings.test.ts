@@ -15,6 +15,7 @@ import { LatencyLog } from "./latency.js";
 import { MeetingHub } from "./live.js";
 import {
   hostName,
+  MAX_GUEST_PANELS,
   type MeetingRoutesOptions,
   SHARE_ONLY_IN_PRODUCTION,
   tokenMatches,
@@ -880,5 +881,90 @@ describe("owner key and other websites (security review H1)", () => {
       headers: { "x-owner-token": meeting.panelToken },
     });
     expect(recap.headers["content-security-policy"]).toContain("sandbox");
+  });
+});
+
+describe("limits on guests (security review M1, M2)", () => {
+  async function sharedMeeting() {
+    const meeting = await createMeeting();
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: finalLine,
+    });
+    const shared = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
+    });
+    const guestToken = new URL(shared.json().shareUrl).searchParams.get("g") ?? "";
+    return { meeting, guestPath: `/m/${meeting.id}/ws?g=${guestToken}` };
+  }
+
+  const closeCode = (socket: WebSocket) =>
+    new Promise((resolve) => socket.on("close", (code) => resolve(code)));
+
+  it("doesn't reset the flag limit when a guest changes their name", async () => {
+    const { guestPath } = await sharedMeeting();
+    const guest = await connect(guestPath, { guest: true });
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+    for (let i = 0; i < 11; i++) {
+      guest.socket.send(
+        JSON.stringify({
+          type: "create_flag",
+          kind: "answer",
+          mode: "last_30s",
+          display_name: `Name ${i}`,
+        }),
+      );
+      // Spaced out so the per-second message limit doesn't apply.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    await eventually(() =>
+      expect(guest.messages).toContainEqual({
+        type: "flag_refused",
+        message: expect.stringContaining("Too many flags"),
+      }),
+    );
+    await flags.idle();
+    guest.socket.terminate();
+  });
+
+  it("caps how many guest panels a meeting can have", async () => {
+    const { guestPath } = await sharedMeeting();
+    const guests = [];
+    for (let i = 0; i < MAX_GUEST_PANELS; i++) {
+      const guest = await connect(guestPath, { guest: true });
+      await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+      guests.push(guest);
+    }
+    const oneTooMany = await connect(guestPath, { guest: true });
+    expect(await closeCode(oneTooMany.socket)).toBe(4429);
+    for (const guest of guests) guest.socket.terminate();
+  });
+
+  it("disconnects a panel that floods messages", async () => {
+    const { guestPath } = await sharedMeeting();
+    const guest = await connect(guestPath, { guest: true });
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+    const closed = closeCode(guest.socket);
+    for (let i = 0; i < 50; i++) {
+      guest.socket.send(
+        JSON.stringify({ type: "presence", display_name: `n${i}`, selecting: i % 2 === 0 }),
+      );
+    }
+    expect(await closed).toBe(1008);
+  });
+
+  it("refuses oversized messages", async () => {
+    const { guestPath } = await sharedMeeting();
+    const guest = await connect(guestPath, { guest: true });
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+    const closed = closeCode(guest.socket);
+    guest.socket.send("x".repeat(17 * 1024));
+    // 1009: message too big.
+    expect(await closed).toBe(1009);
   });
 });

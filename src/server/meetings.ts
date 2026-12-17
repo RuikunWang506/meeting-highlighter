@@ -29,6 +29,11 @@ import { recapFor, writeRecap } from "./recap.js";
 import type { SummaryService } from "./summary.js";
 import { type Tunnel, TunnelError } from "./tunnel.js";
 
+/** Guests' open panels per meeting. */
+export const MAX_GUEST_PANELS = 20;
+/** Messages a panel may send per second before it is disconnected. */
+export const MAX_MESSAGES_PER_SECOND = 20;
+
 export type MeetingRoutesOptions = {
   db: Db;
   ingest: Ingest;
@@ -78,17 +83,6 @@ export function isLocalRequest(request: FastifyRequest): boolean {
   return (
     LOOPBACK.has(request.ip ?? "") && request.headers["x-forwarded-for"] === undefined && localHost
   );
-}
-
-/**
- * Who is flagging, for the rate limit: their address (the real one behind a
- * tunnel, from X-Forwarded-For) plus the display name they chose.
- */
-function participantKey(request: FastifyRequest, displayName: string): string {
-  const forwarded = request.headers["x-forwarded-for"];
-  const address =
-    (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined) || request.ip;
-  return `${address}|${displayName.toLowerCase()}`;
 }
 
 /** Compares tokens in constant time, so response timing reveals nothing about the secret. */
@@ -469,7 +463,30 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       return;
     }
 
+    // Guests are capped per meeting, so one link can't open hundreds of panels.
+    if (isGuest && hub.guestCount(meeting.id) >= MAX_GUEST_PANELS) {
+      socket.close(4429, "Too many people are viewing this meeting");
+      return;
+    }
+    // The rate limit is per open panel, not per chosen name (which anyone can change).
+    const participantKey = `${meeting.id}|${randomBytes(9).toString("base64url")}`;
+    socket.on("close", () => flags.forgetParticipant(participantKey));
+    // A panel sends a few messages a second at most; far more is a misbehaving client.
+    let windowStartMs = Date.now();
+    let messagesInWindow = 0;
+
     socket.on("message", (data) => {
+      const nowMs = Date.now();
+      if (nowMs - windowStartMs >= 1000) {
+        windowStartMs = nowMs;
+        messagesInWindow = 0;
+      }
+      messagesInWindow += 1;
+      if (messagesInWindow > MAX_MESSAGES_PER_SECOND) {
+        // 1008: policy violation.
+        socket.close(1008, "Too many messages");
+        return;
+      }
       let message: ClientMessage;
       try {
         message = clientMessageSchema.parse(JSON.parse(String(data)));
@@ -491,7 +508,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       }
       if (message.type === "create_flag") {
         flags
-          .create(meeting.id, message, participantKey(request, message.display_name))
+          .create(meeting.id, message, participantKey, { guest: isGuest })
           .then((result) => {
             // Everyone gets flag_created from the service; only a refusal needs a reply here.
             if (!result.ok) hub.send(socket, { type: "flag_refused", message: result.message });

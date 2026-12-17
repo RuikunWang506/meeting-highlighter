@@ -191,13 +191,44 @@ describe("FlagService", () => {
       expect((await flagService.create(m.id, answerLast30, "ana")).ok).toBe(true);
     expect(await flagService.create(m.id, answerLast30, "ana")).toMatchObject({
       ok: false,
-      message: expect.stringContaining("10 flags in a minute"),
+      message: expect.stringContaining("Too many flags"),
     });
     // Someone else can still flag, and so can Ana a minute later.
     expect((await flagService.create(m.id, answerLast30, "ben")).ok).toBe(true);
     nowMs += 61_000;
     expect((await flagService.create(m.id, answerLast30, "ana")).ok).toBe(true);
     await flagService.idle();
+  });
+
+  it("limits all guests of a meeting together, so more panels don't mean more flags", async () => {
+    const m = await meeting();
+    await say(m.id, "others-1", "Hello.", 0);
+    const flagService = service({ maxGuestFlagsPerMinute: 5, maxOpenFlags: 100 });
+    // Five different guest panels, one flag each: the meeting's guest budget is used up.
+    for (let i = 0; i < 5; i++)
+      expect((await flagService.create(m.id, answerLast30, `g${i}`, { guest: true })).ok).toBe(
+        true,
+      );
+    expect(await flagService.create(m.id, answerLast30, "g-new", { guest: true })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Too many flags"),
+    });
+    // The owner isn't counted in the guests' budget.
+    expect((await flagService.create(m.id, answerLast30, "owner")).ok).toBe(true);
+    await flagService.idle();
+  });
+
+  it("refuses new flags while too many are waiting for AI", async () => {
+    const m = await meeting();
+    await say(m.id, "others-1", "Hello.", 0);
+    const never: AiClient = { stream: () => new Promise(() => {}) };
+    const flagService = service({ ai: never, maxOpenFlags: 4 });
+    for (let i = 0; i < 4; i++)
+      expect((await flagService.create(m.id, answerLast30, `p${i}`)).ok).toBe(true);
+    expect(await flagService.create(m.id, answerLast30, "p9")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("4 flags are already waiting"),
+    });
   });
 
   it("refuses new flags once the spend cap is reached", async () => {

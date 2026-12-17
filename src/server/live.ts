@@ -52,6 +52,10 @@ export class MeetingHub {
   private readonly sockets = new Map<string, Map<WebSocket, Panel>>();
   /** The latest capture status per meeting id, for panels that connect later. */
   private readonly captureStatuses = new Map<string, CaptureStatus>();
+  /** Presence updates waiting to be sent, per meeting (sent at most every 250 ms). */
+  private readonly presenceTimers = new Map<string, NodeJS.Timeout>();
+
+  constructor(private readonly presenceDelayMs = 250) {}
 
   join(meetingId: string, socket: WebSocket, { isOwner }: { isOwner: boolean }) {
     let panels = this.sockets.get(meetingId);
@@ -93,8 +97,25 @@ export class MeetingHub {
     this.broadcastPresence(meetingId);
   }
 
+  /**
+   * Sends the meeting's presence list soon. Many changes in a short time (someone
+   * clicking through lines, or a client sending presence in a loop) become one message.
+   */
   private broadcastPresence(meetingId: string) {
-    this.broadcast(meetingId, { type: "presence", people: this.presence(meetingId) });
+    if (this.presenceTimers.has(meetingId)) return;
+    const timer = setTimeout(() => {
+      this.presenceTimers.delete(meetingId);
+      this.broadcast(meetingId, { type: "presence", people: this.presence(meetingId) });
+    }, this.presenceDelayMs);
+    timer.unref();
+    this.presenceTimers.set(meetingId, timer);
+  }
+
+  /** Open panels of guests (not the owner) in a meeting. */
+  guestCount(meetingId: string): number {
+    let count = 0;
+    for (const panel of this.sockets.get(meetingId)?.values() ?? []) if (!panel.isOwner) count += 1;
+    return count;
   }
 
   /** Disconnects everyone but the owner (when sharing stops or the meeting ends). */

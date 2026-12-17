@@ -217,7 +217,11 @@ Only flagged parts go to Claude, never the whole transcript on every line.
 - The share link carries only a random `guest_token`, new on every Share and cleared when sharing stops. It
   never carries the owner token. Treat the link like a meeting password, and close the tunnel when the meeting
   ends.
-- Rate limit: at most 10 flags per participant per minute and 3 Claude calls running at once per meeting.
+- Rate limits: at most 10 flags per minute per open panel (not per display name, which anyone can change), 30
+  per minute from all of a meeting's guests together, 20 flags waiting or running per meeting, and 3 Claude calls
+  running at once per meeting. At most 20 guest panels per meeting (more are closed with 4429); WebSocket messages
+  are capped at 16 KiB and 20 per second per panel (more closes the panel with 1008); presence updates are sent
+  at most every 250 ms.
 - Per-meeting spend cap (default $5), counted from token usage. Once reached, new flags are refused with a clear
   message.
 - Secrets (`AI_API_KEY`, and later any adapter keys) live in `.env` only. Commit `.env.example`, never `.env`.

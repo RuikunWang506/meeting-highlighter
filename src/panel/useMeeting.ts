@@ -17,7 +17,13 @@ import {
   type TranscriptState,
 } from "./transcriptState.js";
 
-export type Connection = "connecting" | "open" | "reconnecting" | "not_found" | "sharing_ended";
+export type Connection =
+  | "connecting"
+  | "open"
+  | "reconnecting"
+  | "not_found"
+  | "sharing_ended"
+  | "full";
 
 // useReducer takes actions; ours are server messages, plus a timer "tick".
 type Action =
@@ -113,6 +119,8 @@ export function useMeeting(meetingId: string, auth: PanelAuth) {
         if (event.code === 4404) return setConnection("not_found");
         // 4403: the owner stopped sharing or ended the meeting.
         if (event.code === 4403) return setConnection("sharing_ended");
+        // 4429: the meeting already has as many guests as it allows.
+        if (event.code === 4429) return setConnection("full");
         setConnection("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 10_000);
