@@ -143,7 +143,13 @@ function isJsonRequest(request: FastifyRequest): boolean {
   return (request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json");
 }
 
-const githubBodySchema = z.object({ target: z.enum(["issue", "pr"]) });
+const githubBodySchema = z.object({
+  target: z.enum(["issue", "pr"]),
+  /** Also post the flagged lines and the note (other people's words). Off unless the owner ticks it. */
+  includeContext: z.boolean().default(false),
+  /** Only build what would be sent, so the owner can read it first. */
+  preview: z.boolean().default(false),
+});
 
 const linesBodySchema = z.union([z.unknown(), z.array(z.unknown()).max(1000)]);
 
@@ -410,16 +416,22 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     if (flag.githubUrl || sendingToGitHub.has(flag.id)) {
       return reply.code(409).send({ error: "This draft was already sent", url: flag.githubUrl });
     }
+    const lines = flag.utteranceIds.length
+      ? await db
+          .select()
+          .from(utterances)
+          .where(inArray(utterances.id, flag.utteranceIds))
+          .orderBy(asc(utterances.startSec))
+      : [];
+    const post = buildDraftPost(meeting, flag, lines, {
+      includeContext: parsed.data.includeContext,
+    });
+    if (parsed.data.preview) {
+      // Exactly what Send would post, and whether everyone can read it there.
+      return { post, repo: options.github.repo, repoPublic: await options.github.isPublic() };
+    }
     sendingToGitHub.add(flag.id);
     try {
-      const lines = flag.utteranceIds.length
-        ? await db
-            .select()
-            .from(utterances)
-            .where(inArray(utterances.id, flag.utteranceIds))
-            .orderBy(asc(utterances.startSec))
-        : [];
-      const post = buildDraftPost(meeting, flag, lines);
       const url = await options.github.send(parsed.data.target, post);
       await flags.markSentToGitHub(flag.id, url);
       app.log.info(`Sent the draft of flag ${flag.id} to GitHub: ${url}`);

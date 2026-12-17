@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CaptureStatus, MeetingView } from "../shared/messages.js";
 import type { FlagKind } from "../shared/types.js";
 import type { PanelAuth } from "./auth.js";
-import { FlagBar, FlagList, KIND_STYLE, useDisplayName } from "./Flags.js";
+import { FlagBar, FlagList, type GitHubSend, KIND_STYLE, useDisplayName } from "./Flags.js";
 import { createFlagMessage, flaggedLines, toggleSelection } from "./flagInput.js";
 import {
   ConsentBanner,
@@ -12,7 +12,7 @@ import {
   ShareControl,
 } from "./MeetingExtras.js";
 import { type Row, rows as toRows } from "./transcriptState.js";
-import { type Connection, ownerAction, sendDraftToGitHub, useMeeting } from "./useMeeting.js";
+import { type Connection, draftToGitHub, ownerAction, useMeeting } from "./useMeeting.js";
 
 type Props = { meetingId: string; auth: PanelAuth };
 
@@ -28,6 +28,18 @@ export function MeetingPage({ meetingId, auth }: Props) {
   const [lastClicked, setLastClicked] = useState<number | null>(null);
   const rows = toRows(state);
   const flagged = useMemo(() => flaggedLines(state.flags), [state.flags]);
+  // Stable between renders, so the Send to GitHub preview doesn't reload on every update.
+  const githubRepo = isOwner ? state.githubRepo : null;
+  const github: GitHubSend | null = useMemo(
+    () =>
+      githubRepo
+        ? {
+            repo: githubRepo,
+            request: (flagId, options) => draftToGitHub(meetingId, token, flagId, options),
+          }
+        : null,
+    [githubRepo, meetingId, token],
+  );
 
   // Tell the others who we are and whether we're picking lines. Sent again
   // after a reconnect, since the server forgets a closed connection.
@@ -176,14 +188,7 @@ export function MeetingPage({ meetingId, auth }: Props) {
           flags={state.flags}
           summary={meeting?.runningSummary ?? null}
           onSendNow={(flagId) => send({ type: "run_flag_now", flag_id: flagId })}
-          github={
-            isOwner && state.githubRepo
-              ? {
-                  repo: state.githubRepo,
-                  send: (flagId, target) => sendDraftToGitHub(meetingId, token, flagId, target),
-                }
-              : null
-          }
+          github={github}
         />
       </div>
     </div>

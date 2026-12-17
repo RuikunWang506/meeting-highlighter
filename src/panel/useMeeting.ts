@@ -185,25 +185,33 @@ export async function shareAction(
 }
 
 /** Sends a finished Do draft to GitHub (owner only). Resolves with an error message, or null. */
-export async function sendDraftToGitHub(
+/** What Send to GitHub would post (from the server, so the preview is exactly what is sent). */
+export type GitHubPreview = {
+  post: { title: string; body: string; draft: string; branch: string; path: string };
+  repo: string;
+  /** True if anyone can read the repo; null if GitHub didn't say. */
+  repoPublic: boolean | null;
+};
+
+/**
+ * Asks the server for the GitHub post (`preview`), or sends it. Resolves with the
+ * preview, null once sent, or an error message.
+ */
+export async function draftToGitHub(
   meetingId: string,
   token: string,
   flagId: string,
-  target: "issue" | "pr",
-): Promise<string | null> {
+  options: { target: "issue" | "pr"; includeContext: boolean; preview: boolean },
+): Promise<GitHubPreview | null | { error: string }> {
   try {
     const response = await fetch(
       `/meetings/${encodeURIComponent(meetingId)}/flags/${encodeURIComponent(flagId)}/github`,
-      {
-        method: "POST",
-        headers: ownerHeaders(token),
-        body: JSON.stringify({ target }),
-      },
+      { method: "POST", headers: ownerHeaders(token), body: JSON.stringify(options) },
     );
-    if (response.ok) return null;
-    const body = (await response.json().catch(() => ({}))) as { error?: string };
-    return body.error ?? `The server said ${response.status}`;
+    const body = (await response.json().catch(() => ({}))) as GitHubPreview & { error?: string };
+    if (!response.ok) return { error: body.error ?? `The server said ${response.status}` };
+    return options.preview ? body : null;
   } catch {
-    return "The server can't be reached";
+    return { error: "The server can't be reached" };
   }
 }

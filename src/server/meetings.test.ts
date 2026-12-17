@@ -616,6 +616,26 @@ describe("sending a Do draft to GitHub", () => {
     expect(githubCalls).toHaveLength(1);
   });
 
+  it("previews exactly what would be sent, without sending", async () => {
+    const meeting = await createMeeting();
+    const flag = await doneDraft(meeting.id);
+    const url = `/meetings/${meeting.id}/flags/${flag.id}/github`;
+    const headers = { "x-owner-token": meeting.panelToken };
+    const preview = await app.inject({
+      method: "POST",
+      url,
+      headers,
+      payload: { target: "issue", preview: true },
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({
+      repo: "me/notes",
+      post: { title: "Spec", draft: "# Spec\n\nDetails." },
+    });
+    // Only the repo lookup for the public/private warning, nothing posted.
+    expect(githubCalls).toEqual(["GET https://api.github.com/repos/me/notes"]);
+  });
+
   it("refuses answers and unknown targets", async () => {
     const meeting = await createMeeting();
     const headers = { "x-owner-token": meeting.panelToken };

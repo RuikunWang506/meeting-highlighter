@@ -15,6 +15,7 @@ import {
   utterances,
 } from "./db/schema.js";
 import { formatTime } from "./prompt.js";
+import { neutralizeMarkdown } from "./untrusted.js";
 
 const STATUS: Record<Flag["status"], string> = {
   queued: "not run yet",
@@ -71,7 +72,8 @@ export function buildRecap(meeting: Meeting, flagRows: Flag[], lines: Utterance[
     if (flag.githubUrl) out.push(`**Sent to GitHub:** ${flag.githubUrl}`);
   });
 
-  return `${out.join("\n\n")}\n`;
+  // Meeting text and AI replies may hold images or HTML that a Markdown viewer would load.
+  return `${neutralizeMarkdown(out.join("\n\n"), { mentions: false })}\n`;
 }
 
 /** Loads a meeting's data and builds its recap. Undefined if there is no such meeting. */

@@ -10,6 +10,7 @@
 import type { FlagKind } from "../shared/types.js";
 import type { Flag, Meeting, Utterance } from "./db/schema.js";
 import { formatTime } from "./prompt.js";
+import { neutralizeMarkdown } from "./untrusted.js";
 
 const API = "https://api.github.com";
 const API_VERSION = "2026-03-10";
@@ -61,7 +62,12 @@ function titleFor(flag: Pick<Flag, "note" | "result">): string {
   return title.length > 80 ? `${title.slice(0, 79)}…` : title;
 }
 
-/** Builds the issue or pull request text for a finished Do flag. */
+/**
+ * Builds the issue or pull request text for a finished Do flag. The flagged
+ * lines and the note are included only when the owner asks (`includeContext`):
+ * they are other people's words, and the repo may be public. Everything from
+ * the meeting is neutralized (no images, embedded HTML or @-mentions).
+ */
 export function buildDraftPost(
   meeting: Pick<Meeting, "title" | "startedAt">,
   flag: Pick<
@@ -69,8 +75,9 @@ export function buildDraftPost(
     "id" | "kind" | "note" | "result" | "createdBy" | "windowStartSec" | "windowEndSec"
   > & { kind: FlagKind },
   lines: Pick<Utterance, "speaker" | "text" | "startSec">[],
+  { includeContext = false }: { includeContext?: boolean } = {},
 ): DraftPost {
-  const title = titleFor(flag);
+  const title = titleFor(flag).replace(/@/g, "@\u200b");
   const day = meeting.startedAt.toISOString().slice(0, 10);
   const name = `${slug(title)}-${flag.id.slice(0, 8)}`;
   const when =
@@ -79,17 +86,17 @@ export function buildDraftPost(
       : "";
   const context = [
     `Drafted by AI from a Do flag in the meeting "${meeting.title ?? "Untitled"}" on ${day} (flagged by ${flag.createdBy}${when}). Review it before relying on it.`,
-    flag.note ? `**Note:** ${flag.note}` : null,
-    lines.length > 0
+    includeContext && flag.note ? `**Note:** ${flag.note}` : null,
+    includeContext && lines.length > 0
       ? `**Flagged lines**\n\n${lines.map((l) => `> [${formatTime(l.startSec)}] ${l.speaker}: ${l.text}`).join("\n")}`
       : null,
   ]
     .filter(Boolean)
     .join("\n\n");
-  const draft = flag.result ?? "";
+  const draft = neutralizeMarkdown(flag.result ?? "");
   return {
     title,
-    body: context,
+    body: neutralizeMarkdown(context),
     draft,
     branch: `meeting-highlighter/${name}`,
     path: `meeting-drafts/${day}-${name}.md`,
@@ -100,6 +107,9 @@ export class GitHubClient {
   readonly repo: string;
   private readonly token: string;
   private readonly fetchFn: typeof fetch;
+
+  /** Whether the repo is public, once asked (null: couldn't tell). */
+  private visibility: Promise<boolean | null> | null = null;
 
   constructor(options: GitHubOptions) {
     this.repo = options.repo;
@@ -177,6 +187,17 @@ export class GitHubClient {
       const pr = await this.call<{ html_url: string }>("POST", `/repos/${this.repo}/pulls`, pull);
       return pr.html_url;
     }
+  }
+
+  /** True if anyone can read the repo; null if GitHub didn't say. Asked once. */
+  isPublic(): Promise<boolean | null> {
+    this.visibility ??= this.call<{ private?: boolean }>("GET", `/repos/${this.repo}`)
+      .then((repo) => (typeof repo.private === "boolean" ? !repo.private : null))
+      .catch(() => {
+        this.visibility = null; // ask again next time
+        return null;
+      });
+    return this.visibility;
   }
 
   send(target: GitHubTarget, post: DraftPost): Promise<string> {

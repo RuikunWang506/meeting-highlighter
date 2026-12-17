@@ -36,7 +36,7 @@ function fakeGitHub(answers: Record<string, { status?: number; body: unknown }>)
 
 describe("buildDraftPost", () => {
   it("titles the post from the draft and says where it came from", () => {
-    const post = buildDraftPost(meeting, flag, lines);
+    const post = buildDraftPost(meeting, flag, lines, { includeContext: true });
     expect(post.title).toBe("Rate limit spec");
     expect(post.body).toContain('meeting "API sync" on 2026-12-03 (flagged by Ana at 1:05–1:35)');
     expect(post.body).toContain("> [1:10] Others: Write up the rate limit.");
@@ -46,6 +46,28 @@ describe("buildDraftPost", () => {
     expect(buildDraftPost(meeting, { ...flag, note: "Per-key limits" }, []).title).toBe(
       "Per-key limits",
     );
+  });
+});
+
+describe("buildDraftPost with untrusted meeting text (security review M3)", () => {
+  it("leaves out the flagged lines and the note unless asked", () => {
+    const post = buildDraftPost(meeting, { ...flag, note: "private note" }, lines);
+    expect(post.body).not.toContain("Write up the rate limit.");
+    expect(post.body).not.toContain("private note");
+  });
+
+  it("neutralizes images, HTML and mentions in what is posted", () => {
+    const post = buildDraftPost(
+      meeting,
+      { ...flag, result: "Spec\n\n![x](https://evil.example/?d=1) <img src=y> cc @boss" },
+      [{ speaker: "Others", text: "ping @everyone ![t](https://evil.example/t)", startSec: 1 }],
+      { includeContext: true },
+    );
+    for (const text of [post.body, post.draft]) {
+      expect(text).not.toMatch(/(^|[^\\])!\[/);
+      expect(text).not.toMatch(/<img/i);
+      expect(text).not.toMatch(/(^|[^`])@(boss|everyone)/);
+    }
   });
 });
 
@@ -108,5 +130,21 @@ describe("GitHubClient", () => {
     const sending = client.send("issue", post);
     await expect(sending).rejects.toThrow(GitHubError);
     await expect(sending).rejects.toThrow(/GITHUB_TOKEN was refused.*Bad credentials/);
+  });
+});
+
+describe("GitHubClient.isPublic", () => {
+  it("asks GitHub once whether the repo is public", async () => {
+    const github = fakeGitHub({ "GET /repos/me/notes": { body: { private: false } } });
+    const client = new GitHubClient({ token: "t", repo: "me/notes", fetchFn: github.fetchFn });
+    expect(await client.isPublic()).toBe(true);
+    expect(await client.isPublic()).toBe(true);
+    expect(github.calls).toHaveLength(1);
+  });
+
+  it("says null when GitHub doesn't tell", async () => {
+    const github = fakeGitHub({});
+    const client = new GitHubClient({ token: "t", repo: "me/notes", fetchFn: github.fetchFn });
+    expect(await client.isPublic()).toBeNull();
   });
 });

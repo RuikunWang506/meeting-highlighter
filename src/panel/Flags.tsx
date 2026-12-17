@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FlagView } from "../shared/messages.js";
 import type { FlagKind } from "../shared/types.js";
 import { isTypingTarget } from "./flagInput.js";
+import type { GitHubPreview } from "./useMeeting.js";
 
 const NAME_KEY = "meeting-highlighter:display-name";
 
@@ -171,18 +172,43 @@ function download(text: string, fileName: string) {
 /** Where an approved draft goes; set for the owner when GitHub is configured. */
 export type GitHubSend = {
   repo: string;
-  /** Sends the draft; resolves with an error message, or null when it worked. */
-  send: (flagId: string, target: "issue" | "pr") => Promise<string | null>;
+  /** Builds the post (`preview`) or sends it: the preview, null once sent, or an error. */
+  request: (
+    flagId: string,
+    options: { target: "issue" | "pr"; includeContext: boolean; preview: boolean },
+  ) => Promise<GitHubPreview | null | { error: string }>;
 };
 
 /**
- * "Send to GitHub" for a finished Do draft: pick issue or pull request, then
- * confirm. Nothing is sent before the second click.
+ * "Send to GitHub" for a finished Do draft: pick issue or pull request, read
+ * exactly what will be posted, then send. Nothing is sent before that click.
+ * The flagged lines and the note (other people's words) are left out unless
+ * the owner ticks the box.
  */
 function SendToGitHub({ flag, github }: { flag: FlagView; github: GitHubSend | null }) {
   const [choice, setChoice] = useState<"issue" | "pr" | null>(null);
+  const [includeContext, setIncludeContext] = useState(false);
+  const [preview, setPreview] = useState<GitHubPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Load the preview whenever the choice or the checkbox changes.
+  useEffect(() => {
+    if (!choice || !github) return;
+    let current = true;
+    setPreview(null);
+    github.request(flag.id, { target: choice, includeContext, preview: true }).then((result) => {
+      if (!current) return;
+      if (result && "error" in result) setError(result.error);
+      else if (result) {
+        setError(null);
+        setPreview(result);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [choice, includeContext, flag.id, github]);
 
   if (flag.githubUrl) {
     return (
@@ -199,50 +225,81 @@ function SendToGitHub({ flag, github }: { flag: FlagView; github: GitHubSend | n
   async function confirm() {
     if (!choice || !github) return;
     setBusy(true);
-    setError(await github.send(flag.id, choice));
+    const result = await github.request(flag.id, {
+      target: choice,
+      includeContext,
+      preview: false,
+    });
+    setError(result && "error" in result ? result.error : null);
     setBusy(false);
+    if (!result) setChoice(null);
+  }
+
+  function cancel() {
     setChoice(null);
+    setPreview(null);
+    setError(null);
+  }
+
+  if (choice === null) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span>Send to GitHub ({github.repo}):</span>
+        <button type="button" onClick={() => setChoice("issue")} className="underline">
+          as an issue
+        </button>
+        <button type="button" onClick={() => setChoice("pr")} className="underline">
+          as a draft pull request
+        </button>
+      </div>
+    );
   }
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-      {choice === null ? (
-        <>
-          <span>Send to GitHub ({github.repo}):</span>
-          <button type="button" onClick={() => setChoice("issue")} className="underline">
-            as an issue
-          </button>
-          <button type="button" onClick={() => setChoice("pr")} className="underline">
-            as a draft pull request
-          </button>
-        </>
-      ) : (
-        <>
-          <span>
-            {choice === "issue"
-              ? `Create an issue in ${github.repo} with this draft?`
-              : `Commit this draft to a new branch in ${github.repo} and open a draft pull request?`}
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={confirm}
-            className="rounded bg-slate-800 px-2 py-0.5 font-medium text-white disabled:opacity-50"
-          >
-            {busy ? "Sending…" : "Send"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setChoice(null)}
-            className="underline"
-          >
-            Cancel
-          </button>
-        </>
+    <div className="mt-2 space-y-2 rounded border border-slate-300 bg-white p-2 text-xs text-slate-700">
+      <p className="font-medium">
+        {choice === "issue"
+          ? `This issue will be created in ${github.repo}:`
+          : `This draft will be committed to ${preview?.post.path ?? "a new file"} on a new branch in ${github.repo}, with a draft pull request:`}
+      </p>
+      {preview?.repoPublic && (
+        <p className="rounded bg-amber-100 px-2 py-1 text-amber-900" role="alert">
+          {github.repo} is public: anyone on the internet can read what you send.
+        </p>
       )}
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={includeContext}
+          onChange={(event) => setIncludeContext(event.target.checked)}
+        />
+        Also include the flagged lines and the note (what people said)
+      </label>
+      {preview ? (
+        <div className="max-h-72 overflow-auto rounded bg-slate-50 p-2">
+          <p className="font-semibold">{preview.post.title}</p>
+          <pre className="mt-1 whitespace-pre-wrap font-sans">{preview.post.body}</pre>
+          <hr className="my-2 border-slate-300" />
+          <pre className="whitespace-pre-wrap">{preview.post.draft}</pre>
+        </div>
+      ) : (
+        !error && <p>Preparing the preview…</p>
+      )}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !preview}
+          onClick={confirm}
+          className="rounded bg-slate-800 px-2 py-0.5 font-medium text-white disabled:opacity-50"
+        >
+          {busy ? "Sending…" : "Send"}
+        </button>
+        <button type="button" disabled={busy} onClick={cancel} className="underline">
+          Cancel
+        </button>
+      </div>
       {error && (
-        <p className="basis-full text-red-700" role="alert">
+        <p className="text-red-700" role="alert">
           {error}
         </p>
       )}
