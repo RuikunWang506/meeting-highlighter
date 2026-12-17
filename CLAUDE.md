@@ -153,7 +153,8 @@ Your Mac
 
 ## Data model
 
-- `meetings`: id, title, status, panel_token (random secret), share_url, project_context, running_summary,
+- `meetings`: id, title, status, panel_token (the owner's secret), guest_token (new per Share, null when not
+  shared), share_url, project_context, running_summary,
   summary_until_id (last line the summary covers), spend_cents (real), spend_cap_cents, started_at, ended_at
 - `utterances`: id, meeting_id, source, source_key (unique per meeting), speaker, text, start_sec, end_sec
 - `flags`: id, meeting_id, utterance_ids (JSON array), window_start_sec, window_end_sec, created_by (display
@@ -166,25 +167,30 @@ Times are seconds since the meeting started.
 ## HTTP endpoints
 
 - `POST /meetings` with an optional title, project context and spend cap. Creates the meeting and returns the panel
-  link `/m/:id?t=<panel_token>`. It does not start capture.
+  link `/m/:id#o=<panel_token>` (in the fragment, so it is never sent to a server or logged; the panel moves it
+  to local storage). It does not start capture.
+- Owner calls send the token in the `X-Owner-Token` header (never in the URL) with a JSON body; other bodies get
+  415. Requests whose `Origin` is another website, or with `Sec-Fetch-Site: cross-site`, get 403.
 - `POST /meetings/:id/capture/start` and `/stop`: start or stop the Mac helper for that meeting.
 - `POST /meetings/:id/share` and `DELETE /meetings/:id/share`: open or close the tunnel and return the share link.
 - `POST /meetings/:id/end`: stop capture, close sharing, write the recap.
 - `GET /meetings/:id/recap`: the recap as Markdown.
 - `GET /health`
 
-## WebSocket (`/m/:id/ws?t=<panel_token>`, message types in `src/shared`)
+## WebSocket (`/m/:id/ws?o=<panel_token>` for the owner, `?g=<guest_token>` for guests; message types in `src/shared`)
 
 - Server to panel: `snapshot` (everything on connect), `utterance`, `utterance_partial`, `utterance_dropped`
   (echo), `meeting` (status and spend changes), `flag_created`, `flag_status`, `answer_token`, `flag_refused`
   (to the sender only), `presence`, `capture_status`, `error`. Close codes: 4404 (wrong id or token, or not
-  shared), 4403 (sharing stopped).
+  shared), 4403 (sharing stopped, or the upgrade came from another website's page).
 - Panel to server: `create_flag` { kind, mode: `last_30s` | `lines`, utterance_ids?, note?, display_name },
   `presence` { display_name, selecting }, `latency_sample` (owner's panel only, per-word latency)
 
 Only the meeting owner on localhost may start or stop capture, share or end the meeting. People using the share
-link can view and flag only, and only while the meeting is shared. "Owner" means: connection from 127.0.0.1, no
-`X-Forwarded-For` (ngrok adds it), and a localhost `Host` header. Share works only in production (the desktop app,
+link can view and flag only, and only while the meeting is shared. "Owner" means: the owner token, from an
+allowed origin, on a connection from 127.0.0.1 with no `X-Forwarded-For` (ngrok adds it) and a localhost `Host`
+header. Every response forbids framing (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) and sends
+`Referrer-Policy: no-referrer`. Share works only in production (the desktop app,
 or `pnpm build && pnpm start`), where the tunnel points at Fastify serving the built panel. In development
 (`pnpm dev`) Share is off with a message saying so, because the tunnel would expose Vite's dev server; Vite's
 `server.fs.allow` stays limited to `src/` and `node_modules/` anyway.
@@ -208,8 +214,9 @@ Only flagged parts go to Claude, never the whole transcript on every line.
   after 30 days.
 - **Consent:** nothing in the meeting shows that it is being transcribed, so the panel shows a clear "Transcribing"
   state and, when capture starts, a one-click message the user can paste into the meeting chat to tell everyone.
-- The share link carries a random `panel_token`. Requests without it are rejected. Treat the link like a meeting
-  password, and close the tunnel when the meeting ends.
+- The share link carries only a random `guest_token`, new on every Share and cleared when sharing stops. It
+  never carries the owner token. Treat the link like a meeting password, and close the tunnel when the meeting
+  ends.
 - Rate limit: at most 10 flags per participant per minute and 3 Claude calls running at once per meeting.
 - Per-meeting spend cap (default $5), counted from token usage. Once reached, new flags are refused with a clear
   message.

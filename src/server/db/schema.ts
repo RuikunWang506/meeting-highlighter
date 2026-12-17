@@ -22,7 +22,11 @@ export const meetings = sqliteTable("meetings", {
     .$defaultFn(() => randomUUID()),
   title: text("title"),
   status: text("status", { enum: MEETING_STATUSES }).notNull().default("created"),
+  // The owner's secret. Never in a share link: the owner's panel sends it in the
+  // X-Owner-Token header (and as ?o= on its own WebSocket).
   panelToken: text("panel_token").notNull(),
+  // The guests' secret, in the share link (?g=). New on every Share, null when not shared.
+  guestToken: text("guest_token"),
   shareUrl: text("share_url"),
   projectContext: text("project_context"),
   runningSummary: text("running_summary"),

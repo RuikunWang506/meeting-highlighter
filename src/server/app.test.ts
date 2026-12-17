@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildApp } from "./app.js";
+import { buildApp, redactTokens } from "./app.js";
 
 describe("GET /health", () => {
   it("returns 200 when the database is up", async () => {
@@ -29,8 +29,17 @@ describe("built panel", () => {
     const dir = mkdtempSync(join(tmpdir(), "panel-"));
     writeFileSync(join(dir, "index.html"), "<html>panel</html>");
     const app = await buildApp({ checkDb: async () => true, panelDir: dir });
-    const response = await app.inject({ method: "GET", url: "/m/abc?t=token" });
+    const response = await app.inject({ method: "GET", url: "/m/abc?g=token" });
     expect(response.statusCode).toBe(200);
     expect(response.body).toContain("panel");
+  });
+});
+
+describe("redactTokens", () => {
+  it("keeps tokens out of logged URLs", () => {
+    expect(redactTokens("/m/abc/ws?o=SECRET")).toBe("/m/abc/ws?o=[redacted]");
+    expect(redactTokens("/m/abc?g=SECRET&x=1")).toBe("/m/abc?g=[redacted]&x=1");
+    expect(redactTokens("/meetings/abc/recap?t=OLD")).toBe("/meetings/abc/recap?t=[redacted]");
+    expect(redactTokens("/health")).toBe("/health");
   });
 });

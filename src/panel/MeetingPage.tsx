@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CaptureStatus, MeetingView } from "../shared/messages.js";
 import type { FlagKind } from "../shared/types.js";
+import type { PanelAuth } from "./auth.js";
 import { FlagBar, FlagList, KIND_STYLE, useDisplayName } from "./Flags.js";
 import { createFlagMessage, flaggedLines, toggleSelection } from "./flagInput.js";
 import {
@@ -13,10 +14,11 @@ import {
 import { type Row, rows as toRows } from "./transcriptState.js";
 import { type Connection, ownerAction, sendDraftToGitHub, useMeeting } from "./useMeeting.js";
 
-type Props = { meetingId: string; token: string };
+type Props = { meetingId: string; auth: PanelAuth };
 
-export function MeetingPage({ meetingId, token }: Props) {
-  const { state, connection, latency, send } = useMeeting(meetingId, token);
+export function MeetingPage({ meetingId, auth }: Props) {
+  const { state, connection, latency, send } = useMeeting(meetingId, auth);
+  const token = auth.token;
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { meeting, capture, isOwner } = state;
@@ -66,7 +68,7 @@ export function MeetingPage({ meetingId, token }: Props) {
         ) : (
           <>
             Meeting not found, or no longer shared. Check that you have the full link, including the{" "}
-            <code>?t=…</code> part.
+            <code>?g=…</code> part.
           </>
         )}
       </main>
@@ -140,7 +142,7 @@ export function MeetingPage({ meetingId, token }: Props) {
         </Banner>
       )}
       {isOwner && meeting?.shareUrl && <ShareBanner shareUrl={meeting.shareUrl} />}
-      {ended && <RecapBanner meetingId={meetingId} token={token} />}
+      {ended && isOwner && <RecapBanner meetingId={meetingId} token={token} />}
       {isOwner && capture.state === "live" && <ConsentBanner meetingId={meetingId} />}
       {isOwner && running && (
         <Banner tone="info">

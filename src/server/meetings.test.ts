@@ -166,7 +166,7 @@ describe("tokenMatches", () => {
 describe("POST /meetings", () => {
   it("creates a meeting and returns the panel link", async () => {
     const meeting = await createMeeting();
-    expect(meeting.panelPath).toBe(`/m/${meeting.id}?t=${meeting.panelToken}`);
+    expect(meeting.panelPath).toBe(`/m/${meeting.id}#o=${meeting.panelToken}`);
     expect(meeting.panelUrl).toBe(`http://localhost:5173${meeting.panelPath}`);
     expect(meeting.panelToken.length).toBeGreaterThanOrEqual(32);
   });
@@ -199,14 +199,15 @@ describe("meeting routes", () => {
     const meeting = await createMeeting();
     const wrong = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=nope`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": "nope" },
       payload: finalLine,
     });
     expect(wrong.statusCode).toBe(404);
     const right = await app.inject({
       method: "POST",
       url: `/meetings/${meeting.id}/lines`,
-      headers: { "x-panel-token": meeting.panelToken },
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
     expect(right.statusCode).toBe(200);
@@ -217,8 +218,8 @@ describe("meeting routes", () => {
     const meeting = await createMeeting();
     const response = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
-      headers: { "x-forwarded-for": "203.0.113.5" },
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken, "x-forwarded-for": "203.0.113.5" },
       payload: finalLine,
     });
     expect(response.statusCode).toBe(403);
@@ -228,12 +229,15 @@ describe("meeting routes", () => {
     const meeting = await createMeeting();
     const ended = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(ended.json().meeting.status).toBe("ended");
     const late = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
     expect(late.statusCode).toBe(409);
@@ -243,7 +247,7 @@ describe("meeting routes", () => {
 describe("panel WebSocket", () => {
   it("closes the connection without the right token", async () => {
     const meeting = await createMeeting();
-    const { socket } = await connect(`/m/${meeting.id}/ws?t=wrong`);
+    const { socket } = await connect(`/m/${meeting.id}/ws?o=wrong`);
     const code = await new Promise((resolve) =>
       socket.on("close", (closeCode) => resolve(closeCode)),
     );
@@ -254,11 +258,12 @@ describe("panel WebSocket", () => {
     const meeting = await createMeeting();
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
 
-    const { socket, messages } = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const { socket, messages } = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     await eventually(() => expect(messages[0]?.type).toBe("snapshot"));
     const snapshot = messages[0] as Extract<ServerMessage, { type: "snapshot" }>;
     expect(snapshot.meeting.status).toBe("live");
@@ -269,7 +274,8 @@ describe("panel WebSocket", () => {
 
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: [
         {
           ...finalLine,
@@ -304,10 +310,12 @@ describe("panel WebSocket", () => {
 
   it("runs the capture helper and streams its lines and status", async () => {
     const meeting = await createMeeting();
-    const { socket, messages } = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const { socket, messages } = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     const start = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/capture/start?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/capture/start`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(start.statusCode).toBe(200);
 
@@ -331,7 +339,9 @@ describe("panel WebSocket", () => {
     const other = await createMeeting();
     const busy = await app.inject({
       method: "POST",
-      url: `/meetings/${other.id}/capture/start?t=${other.panelToken}`,
+      payload: {},
+      url: `/meetings/${other.id}/capture/start`,
+      headers: { "x-owner-token": other.panelToken },
     });
     expect(busy.statusCode).toBe(409);
 
@@ -345,13 +355,16 @@ describe("panel WebSocket", () => {
 
     const stop = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/capture/stop?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/capture/stop`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(stop.json().capture.state).toBe("stopped");
 
     const latency = await app.inject({
       method: "GET",
-      url: `/meetings/${meeting.id}/latency?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/latency`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     const stages = latency.json().stages;
     expect(stages.panel).toEqual({ n: 2, medianMs: 800, p90Ms: 900 });
@@ -362,8 +375,8 @@ describe("panel WebSocket", () => {
 
   it("creates a flag, streams its answer to every panel, and refuses bad flags", async () => {
     const meeting = await createMeeting();
-    const owner = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
-    const guest = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const owner = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
+    const guest = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
 
     // Nothing has been said yet: only the sender hears why the flag was refused.
@@ -379,7 +392,8 @@ describe("panel WebSocket", () => {
 
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
     owner.socket.send(JSON.stringify({ ...flag, note: "per key?" }));
@@ -396,7 +410,7 @@ describe("panel WebSocket", () => {
     expect(streamed).toContain("What is the rate limit?");
 
     // A panel that connects later gets the finished flag in its snapshot.
-    const late = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const late = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     await eventually(() => expect(late.messages[0]?.type).toBe("snapshot"));
     const snapshot = late.messages[0] as Extract<ServerMessage, { type: "snapshot" }>;
     expect(snapshot.flags).toEqual([expect.objectContaining({ status: "done", result: streamed })]);
@@ -404,7 +418,8 @@ describe("panel WebSocket", () => {
     // The answer latency is part of the meeting's latency summary.
     const latency = await app.inject({
       method: "GET",
-      url: `/meetings/${meeting.id}/latency?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/latency`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(latency.json().stages.answer.n).toBe(1);
 
@@ -420,12 +435,13 @@ describe("panel WebSocket", () => {
     const meeting = await createMeeting();
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
-    const panelPath = `/m/${meeting.id}/ws?t=${meeting.panelToken}`;
+    const panelPath = `/m/${meeting.id}/ws?o=${meeting.panelToken}`;
 
-    // Not shared yet: a guest with the right token is still refused.
+    // Not shared yet: there is no guest token, and the owner token doesn't work from outside.
     const early = await connect(panelPath, { guest: true });
     const earlyCode = await new Promise((resolve) => early.socket.on("close", resolve));
     expect(earlyCode).toBe(4404);
@@ -433,11 +449,17 @@ describe("panel WebSocket", () => {
     const owner = await connect(panelPath);
     const shared = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
-    expect(shared.json()).toEqual({
-      shareUrl: `https://fake-share.ngrok-free.app/m/${meeting.id}?t=${meeting.panelToken}`,
-    });
+    const shareUrl: string = shared.json().shareUrl;
+    const guestToken = new URL(shareUrl).searchParams.get("g") ?? "";
+    expect(shareUrl).toBe(`https://fake-share.ngrok-free.app/m/${meeting.id}?g=${guestToken}`);
+    expect(guestToken.length).toBeGreaterThanOrEqual(32);
+    // The share link never carries the owner token.
+    expect(shareUrl).not.toContain(meeting.panelToken);
+    const guestPath = `/m/${meeting.id}/ws?g=${guestToken}`;
     await eventually(() =>
       expect(owner.messages).toContainEqual({
         type: "meeting",
@@ -446,7 +468,7 @@ describe("panel WebSocket", () => {
     );
 
     // A guest can join, say who they are, and flag, but not use owner actions.
-    const guest = await connect(panelPath, { guest: true });
+    const guest = await connect(guestPath, { guest: true });
     await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
     expect((guest.messages[0] as Extract<ServerMessage, { type: "snapshot" }>).isOwner).toBe(false);
     owner.socket.send(JSON.stringify({ type: "presence", display_name: "Host", selecting: false }));
@@ -476,8 +498,13 @@ describe("panel WebSocket", () => {
     );
     const guestEnd = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
-      headers: { host: "fake-share.ngrok-free.app", "x-forwarded-for": "203.0.113.9" },
+      payload: {},
+      url: `/meetings/${meeting.id}/end`,
+      headers: {
+        "x-owner-token": meeting.panelToken,
+        host: "fake-share.ngrok-free.app",
+        "x-forwarded-for": "203.0.113.9",
+      },
     });
     expect(guestEnd.statusCode).toBe(403);
 
@@ -485,12 +512,13 @@ describe("panel WebSocket", () => {
     const guestClosed = new Promise((resolve) => guest.socket.on("close", resolve));
     const stopped = await app.inject({
       method: "DELETE",
-      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(stopped.json()).toEqual({ shareUrl: null });
     expect(await guestClosed).toBe(4403);
     expect(tunnel.url).toBeNull(); // no meeting shared any more, so the tunnel is closed
-    const again = await connect(panelPath, { guest: true });
+    const again = await connect(guestPath, { guest: true });
     expect(await new Promise((resolve) => again.socket.on("close", resolve))).toBe(4404);
     owner.socket.terminate();
   });
@@ -499,14 +527,17 @@ describe("panel WebSocket", () => {
     const meeting = await createMeeting();
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/lines?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
       payload: finalLine,
     });
     await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/share?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
-    const owner = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const owner = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     // A Do flag waits 30 s for the rest of the request...
     owner.socket.send(
       JSON.stringify({ type: "create_flag", kind: "do", mode: "last_30s", display_name: "Host" }),
@@ -520,7 +551,9 @@ describe("panel WebSocket", () => {
     // ...but ending the meeting runs it right away.
     const ended = await app.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+      payload: {},
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(ended.json().meeting).toMatchObject({ status: "ended", shareUrl: null });
     expect(tunnel.url).toBeNull();
@@ -528,7 +561,8 @@ describe("panel WebSocket", () => {
 
     const recap = await app.inject({
       method: "GET",
-      url: `/meetings/${meeting.id}/recap?t=${meeting.panelToken}&download=1`,
+      url: `/meetings/${meeting.id}/recap?download=1`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(recap.headers["content-type"]).toContain("text/markdown");
     expect(recap.headers["content-disposition"]).toContain("attachment");
@@ -552,10 +586,10 @@ describe("sending a Do draft to GitHub", () => {
   it("sends once, for the owner only, and tells every panel", async () => {
     const meeting = await createMeeting();
     const flag = await doneDraft(meeting.id);
-    const { messages } = await connect(`/m/${meeting.id}/ws?t=${meeting.panelToken}`);
+    const { messages } = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
     await eventually(() => expect(messages[0]).toMatchObject({ githubRepo: "me/notes" }));
     const url = `/meetings/${meeting.id}/flags/${flag.id}/github`;
-    const headers = { "x-panel-token": meeting.panelToken };
+    const headers = { "x-owner-token": meeting.panelToken };
 
     const fromTunnel = await app.inject({
       method: "POST",
@@ -583,7 +617,7 @@ describe("sending a Do draft to GitHub", () => {
 
   it("refuses answers and unknown targets", async () => {
     const meeting = await createMeeting();
-    const headers = { "x-panel-token": meeting.panelToken };
+    const headers = { "x-owner-token": meeting.panelToken };
     const answer = await doneDraft(meeting.id, "answer");
     const refused = await app.inject({
       method: "POST",
@@ -616,7 +650,8 @@ describe("Share in development", () => {
     const shared = await devApp.inject({
       method: "POST",
       url: `/meetings/${meeting.id}/share`,
-      headers: { "x-panel-token": meeting.panelToken },
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
     });
     expect(shared.statusCode).toBe(400);
     expect(shared.json()).toEqual({ error: SHARE_ONLY_IN_PRODUCTION });
@@ -650,13 +685,200 @@ describe("Recap right after End", () => {
     const meeting = created.json() as CreateMeetingResponse;
     await summaryApp.inject({
       method: "POST",
-      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
     });
     const recap = await summaryApp.inject({
       method: "GET",
-      url: `/meetings/${meeting.id}/recap?t=${meeting.panelToken}`,
+      url: `/meetings/${meeting.id}/recap`,
+      headers: { "x-owner-token": meeting.panelToken },
     });
     expect(recap.body).toContain("Final summary of the call");
     await summaryApp.close();
+  });
+});
+
+describe("owner key and other websites (security review H1)", () => {
+  const evil = "https://evil.example";
+
+  /** Opens the panel WebSocket with extra headers and resolves with its close code (or "open"). */
+  async function wsResult(path: string, headers: Record<string, string>) {
+    let settle: (value: unknown) => void = () => {};
+    const result = new Promise((resolve) => {
+      settle = resolve;
+    });
+    await app.injectWS(
+      path,
+      {
+        socket: { remoteAddress: "127.0.0.1" },
+        headers: { host: "localhost:5173", ...headers },
+      } as never,
+      {
+        // Listen from the start: the server may close or send before injectWS resolves.
+        onInit: (ws) => {
+          ws.on("close", (code) => settle(code));
+          ws.on("message", () => {
+            settle("open");
+            ws.terminate();
+          });
+        },
+      },
+    );
+    return result;
+  }
+
+  async function shareOf(meeting: CreateMeetingResponse) {
+    const shared = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
+    });
+    return new URL(shared.json().shareUrl).searchParams.get("g") ?? "";
+  }
+
+  it("refuses owner actions sent from another website", async () => {
+    const meeting = await createMeeting();
+    const response = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken, origin: evil },
+      payload: {},
+    });
+    expect(response.statusCode).toBe(403);
+    const crossSite = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken, "sec-fetch-site": "cross-site" },
+      payload: {},
+    });
+    expect(crossSite.statusCode).toBe(403);
+    // The panel's own origin is fine.
+    const ownPanel = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken, origin: "http://localhost:5173" },
+      payload: {},
+    });
+    expect(ownPanel.statusCode).toBe(200);
+  });
+
+  it("refuses creating a meeting from another website or without JSON", async () => {
+    const fromEvil = await app.inject({
+      method: "POST",
+      url: "/meetings",
+      headers: { origin: evil },
+      payload: { title: "x" },
+    });
+    expect(fromEvil.statusCode).toBe(403);
+    const form = await app.inject({
+      method: "POST",
+      url: "/meetings",
+      headers: { "content-type": "text/plain" },
+      payload: "title=x",
+    });
+    expect(form.statusCode).toBe(415);
+  });
+
+  it("no longer accepts the owner token in the URL", async () => {
+    const meeting = await createMeeting();
+    const response = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+      payload: {},
+    });
+    expect(response.statusCode).toBe(404);
+    const asO = await app.inject({
+      method: "GET",
+      url: `/meetings/${meeting.id}/latency?o=${meeting.panelToken}`,
+    });
+    expect(asO.statusCode).toBe(404);
+  });
+
+  it("needs a JSON body on owner POSTs", async () => {
+    const meeting = await createMeeting();
+    const response = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken, "content-type": "text/plain" },
+      payload: "",
+    });
+    expect(response.statusCode).toBe(415);
+  });
+
+  it("closes WebSockets opened from another website", async () => {
+    const meeting = await createMeeting();
+    expect(await wsResult(`/m/${meeting.id}/ws?o=${meeting.panelToken}`, { origin: evil })).toBe(
+      4403,
+    );
+    expect(
+      await wsResult(`/m/${meeting.id}/ws?o=${meeting.panelToken}`, {
+        origin: "http://localhost:5173",
+      }),
+    ).toBe("open");
+  });
+
+  it("treats the guest token as a guest, even from this computer", async () => {
+    const meeting = await createMeeting();
+    const guestToken = await shareOf(meeting);
+    const { messages, socket } = await connect(`/m/${meeting.id}/ws?g=${guestToken}`);
+    await eventually(() => expect(messages[0]?.type).toBe("snapshot"));
+    expect((messages[0] as Extract<ServerMessage, { type: "snapshot" }>).isOwner).toBe(false);
+    socket.terminate();
+    const ownerRoute = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-guest-token": guestToken },
+      payload: {},
+    });
+    expect(ownerRoute.statusCode).toBe(403);
+    // The guest token can't stand in for the owner token either.
+    const asOwner = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": guestToken },
+      payload: {},
+    });
+    expect(asOwner.statusCode).toBe(404);
+  });
+
+  it("gives every Share a new guest token and drops the old one", async () => {
+    const meeting = await createMeeting();
+    const first = await shareOf(meeting);
+    await app.inject({
+      method: "DELETE",
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
+    });
+    const second = await shareOf(meeting);
+    expect(second).not.toBe(first);
+    expect(await wsResult(`/m/${meeting.id}/ws?g=${first}`, {})).toBe(4404);
+    expect(await wsResult(`/m/${meeting.id}/ws?g=${second}`, {})).toBe("open");
+  });
+
+  it("can't be framed by other websites", async () => {
+    const meeting = await createMeeting();
+    const page = await app.inject({ method: "GET", url: `/m/${meeting.id}` });
+    expect(page.headers["x-frame-options"]).toBe("DENY");
+    expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    expect(page.headers["referrer-policy"]).toBe("no-referrer");
+  });
+
+  it("serves the recap so it can never run as a page", async () => {
+    const meeting = await createMeeting();
+    await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
+    });
+    const recap = await app.inject({
+      method: "GET",
+      url: `/meetings/${meeting.id}/recap`,
+      headers: { "x-owner-token": meeting.panelToken },
+    });
+    expect(recap.headers["content-security-policy"]).toContain("sandbox");
   });
 });

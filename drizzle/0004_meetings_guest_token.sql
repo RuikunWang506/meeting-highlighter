@@ -1,0 +1,1 @@
+ALTER TABLE `meetings` ADD `guest_token` text;

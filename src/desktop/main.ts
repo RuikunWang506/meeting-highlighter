@@ -73,6 +73,16 @@ function buildMenu() {
   );
 }
 
+/** Only web links leave the app for the default browser; never file:, smb:, or app schemes. */
+function isSafeExternal(target: string): boolean {
+  try {
+    const { protocol } = new URL(target);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function openWindow(url: string) {
   window = new BrowserWindow({
     width: 1200,
@@ -84,15 +94,20 @@ function openWindow(url: string) {
   // Links to other sites (and "Open recap", which opens a new window) go to the
   // default browser; the window itself only ever shows the panel.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (target.startsWith("http://") || target.startsWith("https://")) shell.openExternal(target);
+    if (isSafeExternal(target)) shell.openExternal(target);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, target) => {
     if (new URL(target).origin !== origin) {
       event.preventDefault();
-      shell.openExternal(target);
+      if (isSafeExternal(target)) shell.openExternal(target);
     }
   });
+  // The panel needs no camera, microphone, location or notifications from the
+  // window (capture runs in the helper), so every permission request is refused.
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
+  );
   window.on("closed", () => {
     window = null;
   });

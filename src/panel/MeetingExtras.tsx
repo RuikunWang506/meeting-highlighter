@@ -132,18 +132,57 @@ export function ConsentBanner({ meetingId }: { meetingId: string }) {
   );
 }
 
-/** After the meeting: links to the recap. */
+/** After the meeting: the recap, fetched with the owner header (no token in any link). */
 export function RecapBanner({ meetingId, token }: { meetingId: string; token: string }) {
-  const base = `/meetings/${encodeURIComponent(meetingId)}/recap?t=${encodeURIComponent(token)}`;
+  const [recap, setRecap] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load(): Promise<string | null> {
+    try {
+      const response = await fetch(`/meetings/${encodeURIComponent(meetingId)}/recap`, {
+        headers: { "x-owner-token": token },
+      });
+      if (!response.ok) throw new Error(`The server said ${response.status}`);
+      setError(null);
+      return await response.text();
+    } catch (caught) {
+      setError((caught as Error).message);
+      return null;
+    }
+  }
+
+  async function download() {
+    const text = await load();
+    if (text === null) return;
+    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `meeting-recap-${meetingId}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-2 text-sm">
-      <span>The meeting has ended. The recap lists every flag with its answer or draft.</span>
-      <a href={base} target="_blank" rel="noreferrer" className="font-medium underline">
-        Open recap
-      </a>
-      <a href={`${base}&download=1`} className="font-medium underline">
-        Download recap (.md)
-      </a>
+    <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <span>The meeting has ended. The recap lists every flag with its answer or draft.</span>
+        <button
+          type="button"
+          className="font-medium underline"
+          onClick={async () => setRecap(recap === null ? await load() : null)}
+        >
+          {recap === null ? "Show recap" : "Hide recap"}
+        </button>
+        <button type="button" className="font-medium underline" onClick={download}>
+          Download recap (.md)
+        </button>
+        {error && <span className="text-red-700">{error}</span>}
+      </div>
+      {recap !== null && (
+        <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded border border-slate-200 bg-white p-3 text-xs">
+          {recap}
+        </pre>
+      )}
     </div>
   );
 }

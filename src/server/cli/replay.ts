@@ -101,7 +101,7 @@ async function replayThroughServer() {
   });
   if (!created.ok) fail(`The server refused to create a meeting (${created.status})`);
   const meeting = (await created.json()) as CreateMeetingResponse;
-  const headers = { "content-type": "application/json", "x-panel-token": meeting.panelToken };
+  const headers = { "content-type": "application/json", "x-owner-token": meeting.panelToken };
 
   printPlan();
   console.log(`\nOpen the panel: ${meeting.panelUrl}`);
@@ -129,7 +129,7 @@ async function replayThroughServer() {
   // No body, so no content-type: Fastify refuses an empty body labelled as JSON.
   const ended = await fetch(`${serverUrl}/meetings/${meeting.id}/end`, {
     method: "POST",
-    headers: { "x-panel-token": meeting.panelToken },
+    headers: { "x-owner-token": meeting.panelToken },
   });
 
   console.log("\nResults:", summary);

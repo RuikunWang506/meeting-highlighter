@@ -101,7 +101,7 @@ const created = await fetch(`${serverUrl}/meetings`, {
 });
 if (!created.ok) fail(`The server refused to create a meeting (${created.status})`);
 const meeting = (await created.json()) as CreateMeetingResponse;
-const headers = { "content-type": "application/json", "x-panel-token": meeting.panelToken };
+const headers = { "content-type": "application/json", "x-owner-token": meeting.panelToken };
 
 const poller = new LinePoller({
   fetchLines,
@@ -129,7 +129,7 @@ process.once("SIGINT", async () => {
   poller.stop();
   const ended = await fetch(`${serverUrl}/meetings/${meeting.id}/end`, {
     method: "POST",
-    headers: { "x-panel-token": meeting.panelToken },
+    headers: { "x-owner-token": meeting.panelToken },
   }).catch(() => null);
   console.log(
     ended?.ok

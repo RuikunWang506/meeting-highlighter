@@ -1,5 +1,5 @@
 // Messages between the server and the panel over the meeting's WebSocket
-// (/m/:id/ws?t=<panel_token>), and the bodies of the meeting HTTP endpoints.
+// (/m/:id/ws?o=<owner token> or ?g=<guest token>), and the bodies of the meeting HTTP endpoints.
 // Server-to-panel messages are plain types (the server builds them).
 // Panel-to-server messages have zod schemas, because the server must check
 // anything a browser sends.
@@ -184,7 +184,7 @@ export const createMeetingBodySchema = z
 export type CreateMeetingResponse = {
   id: string;
   panelToken: string;
-  /** /m/<id>?t=<token>, the panel link without the host. */
+  /** /m/<id>#o=<owner token>, the owner's panel link without the host. */
   panelPath: string;
   /** The full panel link to open in a browser. */
   panelUrl: string;

@@ -1,5 +1,6 @@
 // Connects to a meeting's WebSocket, keeps the transcript state up to date,
 // reconnects if the connection drops, and measures latency on the owner's panel.
+
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   type LatencySummary,
@@ -8,6 +9,7 @@ import {
   wordLatenciesMs,
 } from "../shared/latency.js";
 import type { ClientMessage, ServerMessage } from "../shared/messages.js";
+import { ownerHeaders, type PanelAuth } from "./auth.js";
 import {
   applyMessage,
   dropStalePartials,
@@ -34,7 +36,7 @@ function afterNextPaint(callback: () => void) {
   requestAnimationFrame(() => setTimeout(callback, 0));
 }
 
-export function useMeeting(meetingId: string, token: string) {
+export function useMeeting(meetingId: string, auth: PanelAuth) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [latency, setLatency] = useState<LatencySummary>(summarizeLatencies([]));
@@ -85,7 +87,10 @@ export function useMeeting(meetingId: string, token: string) {
 
     function connect() {
       const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-      const url = `${protocol}://${window.location.host}/m/${encodeURIComponent(meetingId)}/ws?t=${encodeURIComponent(token)}`;
+      // Browsers can't send headers on a WebSocket, so the key goes in the URL: ?o= for the
+      // owner, ?g= for a guest. The server checks the Origin of the upgrade as well.
+      const param = auth.role === "owner" ? "o" : "g";
+      const url = `${protocol}://${window.location.host}/m/${encodeURIComponent(meetingId)}/ws?${param}=${encodeURIComponent(auth.token)}`;
       const socket = new WebSocket(url);
       socketRef.current = socket;
 
@@ -123,7 +128,7 @@ export function useMeeting(meetingId: string, token: string) {
       clearInterval(tick);
       socketRef.current?.close();
     };
-  }, [meetingId, token, measure]);
+  }, [meetingId, auth.role, auth.token, measure]);
 
   return { state, connection, latency, send };
 }
@@ -137,7 +142,8 @@ export async function ownerAction(
   try {
     const response = await fetch(`/meetings/${encodeURIComponent(meetingId)}/${action}`, {
       method: "POST",
-      headers: { "x-panel-token": token },
+      headers: ownerHeaders(token),
+      body: "{}",
     });
     if (response.ok) return null;
     const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -156,7 +162,8 @@ export async function shareAction(
   try {
     const response = await fetch(`/meetings/${encodeURIComponent(meetingId)}/share`, {
       method,
-      headers: { "x-panel-token": token },
+      headers: ownerHeaders(token),
+      ...(method === "POST" ? { body: "{}" } : {}),
     });
     const body = (await response.json().catch(() => ({}))) as {
       shareUrl?: string | null;
@@ -181,7 +188,7 @@ export async function sendDraftToGitHub(
       `/meetings/${encodeURIComponent(meetingId)}/flags/${encodeURIComponent(flagId)}/github`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", "x-panel-token": token },
+        headers: ownerHeaders(token),
         body: JSON.stringify({ target }),
       },
     );

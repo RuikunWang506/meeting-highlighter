@@ -92,19 +92,61 @@ function participantKey(request: FastifyRequest, displayName: string): string {
 }
 
 /** Compares tokens in constant time, so response timing reveals nothing about the secret. */
-export function tokenMatches(given: string | undefined, expected: string): boolean {
-  if (!given) return false;
+export function tokenMatches(
+  given: string | undefined,
+  expected: string | null | undefined,
+): boolean {
+  if (!given || !expected) return false;
   // Hashing first gives both sides the same length, which timingSafeEqual needs.
   const hash = (value: string) => createHash("sha256").update(value).digest();
   return timingSafeEqual(hash(given), hash(expected));
 }
 
-/** The token from the X-Panel-Token header or the ?t= query parameter. */
-function requestToken(request: FastifyRequest): string | undefined {
-  const header = request.headers["x-panel-token"];
+/**
+ * The owner's token. Only from the X-Owner-Token header for HTTP: a web page on
+ * another site can't send a custom header to this server without a CORS
+ * preflight, which this server never approves. Browsers can't set headers on a
+ * WebSocket, so the owner's panel sends it there as ?o=, and the upgrade is
+ * checked with originAllowed.
+ */
+function ownerTokenFrom(request: FastifyRequest, { websocket = false } = {}): string | undefined {
+  const header = request.headers["x-owner-token"];
   if (typeof header === "string") return header;
-  const query = request.query as { t?: unknown } | undefined;
-  return typeof query?.t === "string" ? query.t : undefined;
+  if (!websocket) return undefined;
+  const query = request.query as { o?: unknown } | undefined;
+  return typeof query?.o === "string" ? query.o : undefined;
+}
+
+/** The guest token: ?g= from the share link, or the X-Guest-Token header. */
+function guestTokenFrom(request: FastifyRequest): string | undefined {
+  const header = request.headers["x-guest-token"];
+  if (typeof header === "string") return header;
+  const query = request.query as { g?: unknown } | undefined;
+  return typeof query?.g === "string" ? query.g : undefined;
+}
+
+/**
+ * False for a request that a web page on another site made through the browser.
+ * Browsers send Origin (and Sec-Fetch-Site) on cross-site requests and WebSocket
+ * upgrades; scripts and command-line tools (pnpm replay, pnpm bot) send neither.
+ * Allowed: no Origin, the page's own origin (the Host it asked for), or the panel's.
+ */
+export function originAllowed(request: FastifyRequest, panelUrl: string): boolean {
+  if (request.headers["sec-fetch-site"] === "cross-site") return false;
+  const origin = request.headers.origin;
+  if (origin === undefined) return true;
+  const allowed = new Set<string>([new URL(panelUrl).origin]);
+  const host = request.headers.host;
+  if (host) {
+    allowed.add(`http://${host}`);
+    allowed.add(`https://${host}`);
+  }
+  return allowed.has(origin);
+}
+
+/** True when the request body is declared as JSON (owner POSTs must be, so they always need a preflight). */
+function isJsonRequest(request: FastifyRequest): boolean {
+  return (request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json");
 }
 
 const githubBodySchema = z.object({ target: z.enum(["issue", "pr"]) });
@@ -120,8 +162,10 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
   }
 
   /**
-   * Loads the meeting named in the URL and checks the token (and, for owner-only
-   * routes, that the request is local). Sends an error reply and returns null if not allowed.
+   * Loads the meeting named in the URL and decides who is asking:
+   * - the owner: the owner token (header only), from this computer, from an allowed origin;
+   * - a guest: the current guest token, while the meeting is shared (read-only routes only).
+   * Sends an error reply and returns null if not allowed.
    */
   async function authorize(
     request: FastifyRequest,
@@ -130,21 +174,33 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
   ): Promise<Meeting | null> {
     const { id } = request.params as { id: string };
     const meeting = await findMeeting(id);
-    // The same answer for "no such meeting" and "wrong token", so ids can't be probed.
-    if (!meeting || !tokenMatches(requestToken(request), meeting.panelToken)) {
+    if (!meeting) {
       reply.code(404).send({ error: "Meeting not found" });
       return null;
     }
-    if (!isLocalRequest(request)) {
-      if (ownerOnly) {
+    if (!originAllowed(request, options.panelUrl)) {
+      reply.code(403).send({ error: "Requests from other websites are not allowed" });
+      return null;
+    }
+    const ownerTokenOk = tokenMatches(ownerTokenFrom(request), meeting.panelToken);
+    if (ownerTokenOk && isLocalRequest(request)) {
+      if (request.method === "POST" && !isJsonRequest(request)) {
+        reply.code(415).send({ error: "Send a JSON body (content-type: application/json)" });
+        return null;
+      }
+      return meeting;
+    }
+    const guestOk = !!meeting.shareUrl && tokenMatches(guestTokenFrom(request), meeting.guestToken);
+    if (ownerOnly) {
+      // The same answer for "no such meeting" and "wrong token", so ids can't be probed.
+      if (ownerTokenOk || guestOk)
         reply.code(403).send({ error: "Only the meeting owner can do this" });
-        return null;
-      }
-      // Guests come in through the share link, which works only while sharing is on.
-      if (!meeting.shareUrl) {
-        reply.code(404).send({ error: "Meeting not found" });
-        return null;
-      }
+      else reply.code(404).send({ error: "Meeting not found" });
+      return null;
+    }
+    if (!guestOk) {
+      reply.code(404).send({ error: "Meeting not found" });
+      return null;
     }
     return meeting;
   }
@@ -160,7 +216,12 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
   }
 
   app.post("/meetings", async (request, reply) => {
-    if (!isLocalRequest(request)) return reply.code(403).send({ error: "Owner only" });
+    if (!isLocalRequest(request) || !originAllowed(request, options.panelUrl)) {
+      return reply.code(403).send({ error: "Owner only" });
+    }
+    if (!isJsonRequest(request)) {
+      return reply.code(415).send({ error: "Send a JSON body (content-type: application/json)" });
+    }
     const parsed = createMeetingBodySchema.safeParse(request.body ?? undefined);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message });
     const body = parsed.data ?? {};
@@ -174,7 +235,9 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       })
       .returning();
     if (!meeting) throw new Error("Meeting was not created");
-    const panelPath = `/m/${meeting.id}?t=${meeting.panelToken}`;
+    // The owner token goes in the fragment (#o=), which browsers never send to a
+    // server, so it stays out of logs; the panel moves it into local storage.
+    const panelPath = `/m/${meeting.id}#o=${meeting.panelToken}`;
     const response: CreateMeetingResponse = {
       id: meeting.id,
       panelToken: meeting.panelToken,
@@ -209,7 +272,7 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
   async function unshare(meeting: Meeting): Promise<Meeting> {
     const [updated] = await db
       .update(meetings)
-      .set({ shareUrl: null })
+      .set({ shareUrl: null, guestToken: null })
       .where(eq(meetings.id, meeting.id))
       .returning();
     hub.closeGuests(meeting.id);
@@ -235,10 +298,12 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       if (error instanceof TunnelError) return reply.code(502).send({ error: error.message });
       throw error;
     }
-    const shareUrl = `${publicUrl}/m/${meeting.id}?t=${meeting.panelToken}`;
+    // A new guest token on every Share, so links from an earlier Share stop working.
+    const guestToken = randomBytes(24).toString("base64url");
+    const shareUrl = `${publicUrl}/m/${meeting.id}?g=${guestToken}`;
     const [updated] = await db
       .update(meetings)
-      .set({ shareUrl })
+      .set({ shareUrl, guestToken })
       .where(eq(meetings.id, meeting.id))
       .returning();
     if (updated) hub.broadcast(meeting.id, { type: "meeting", meeting: toMeetingView(updated) });
@@ -304,6 +369,8 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     }
     const recap = (await recapFor(db, meeting.id)) ?? "";
     reply.type("text/markdown; charset=utf-8");
+    // Never run as a page, even if a browser decided to render it.
+    reply.header("Content-Security-Policy", "sandbox; frame-ancestors 'none'");
     if ((request.query as { download?: string }).download) {
       reply.header("content-disposition", `attachment; filename="meeting-recap-${meeting.id}.md"`);
     }
@@ -377,18 +444,27 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     return latency.summary(meeting.id);
   });
 
-  // The panel's live connection: /m/:id/ws?t=<panel token>
+  // The panel's live connection: /m/:id/ws?o=<owner token> or ?g=<guest token>
   app.get("/m/:id/ws", { websocket: true }, async (socket, request) => {
     const { id } = request.params as { id: string };
     const meeting = await findMeeting(id);
-    if (!meeting || !tokenMatches(requestToken(request), meeting.panelToken)) {
-      // 4000-4999 are close codes applications may define. 4404: not found.
+    // 4000-4999 are close codes applications may define. 4404: not found, 4403: not allowed.
+    if (!meeting) {
       socket.close(4404, "Meeting not found");
       return;
     }
-    const isOwner = isLocalRequest(request);
-    // Guests (through the tunnel) only while the meeting is shared.
-    if (!isOwner && !meeting.shareUrl) {
+    // WebSockets aren't covered by the browser's same-origin rules, so check Origin here.
+    if (!originAllowed(request, options.panelUrl)) {
+      socket.close(4403, "Not allowed from this website");
+      return;
+    }
+    const isOwner =
+      tokenMatches(ownerTokenFrom(request, { websocket: true }), meeting.panelToken) &&
+      isLocalRequest(request);
+    // Guests only with the current guest token, while the meeting is shared.
+    const isGuest =
+      !isOwner && !!meeting.shareUrl && tokenMatches(guestTokenFrom(request), meeting.guestToken);
+    if (!isOwner && !isGuest) {
       socket.close(4404, "Meeting not found");
       return;
     }
