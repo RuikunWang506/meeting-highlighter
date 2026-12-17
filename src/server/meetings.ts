@@ -258,8 +258,16 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
    * After the meeting ended: one last summary update, wait (up to 2 minutes)
    * for flags still running, then write the recap file.
    */
+  // The last summary update of each meeting that is finishing. The recap waits for it
+  // (briefly), so a recap asked for right after End already has the final summary.
+  const finalSummaries = new Map<string, Promise<unknown>>();
+
   async function finish(meetingId: string) {
-    await options.summary?.update(meetingId, { force: true });
+    const summaryDone = Promise.resolve(
+      options.summary?.update(meetingId, { force: true }),
+    ).finally(() => finalSummaries.delete(meetingId));
+    finalSummaries.set(meetingId, summaryDone);
+    await summaryDone;
     await Promise.race([flags.idle(), new Promise((resolve) => setTimeout(resolve, 120_000))]);
     if (options.recapDir) {
       const path = await writeRecap(db, options.recapDir, meetingId);
@@ -277,7 +285,8 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     // Close the share link: guests are disconnected (they could copy answers until now).
     if (meeting.shareUrl) await unshare(meeting);
     const ended = await setStatus(meeting, "ended");
-    // The recap is finished in the background; GET /meetings/:id/recap always shows the latest.
+    // The recap is finished in the background; GET /meetings/:id/recap waits for the final
+    // summary (up to 15 s) and otherwise shows the latest.
     finish(meeting.id).catch((error) => app.log.error(error, "Finishing the meeting failed"));
     return { meeting: toMeetingView(ended) };
   });
@@ -286,6 +295,13 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
   app.get("/meetings/:id/recap", async (request, reply) => {
     const meeting = await authorize(request, reply, { ownerOnly: false });
     if (!meeting) return;
+    const finalSummary = finalSummaries.get(meeting.id);
+    if (finalSummary) {
+      await Promise.race([
+        finalSummary.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 15_000)),
+      ]);
+    }
     const recap = (await recapFor(db, meeting.id)) ?? "";
     reply.type("text/markdown; charset=utf-8");
     if ((request.query as { download?: string }).download) {

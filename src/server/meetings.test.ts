@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import type { CreateMeetingResponse, ServerMessage } from "../shared/messages.js";
@@ -6,7 +7,7 @@ import { createFakeAiClient } from "./ai.js";
 import { buildApp } from "./app.js";
 import { CaptureController } from "./capture.js";
 import { type Db, openDb } from "./db/client.js";
-import { flags as flagsTable } from "./db/schema.js";
+import { flags as flagsTable, meetings as meetingsTable } from "./db/schema.js";
 import { FlagService } from "./flags.js";
 import { GitHubClient } from "./github.js";
 import { createIngest } from "./ingest.js";
@@ -621,5 +622,41 @@ describe("Share in development", () => {
     expect(shared.json()).toEqual({ error: SHARE_ONLY_IN_PRODUCTION });
     expect(SHARE_ONLY_IN_PRODUCTION).toMatch(/desktop app.*pnpm build && pnpm start/);
     await devApp.close();
+  });
+});
+
+describe("Recap right after End", () => {
+  it("waits for the final summary instead of showing none", async () => {
+    // A summary that takes a moment, like a real AI call.
+    const slowSummary = {
+      update: async (id: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await db
+          .update(meetingsTable)
+          .set({ runningSummary: "Final summary of the call" })
+          .where(eq(meetingsTable.id, id));
+      },
+    };
+    const summaryApp = await buildApp({
+      checkDb: async () => true,
+      // biome-ignore lint/suspicious/noExplicitAny: a minimal stand-in for SummaryService
+      meetings: { ...meetingOptions, summary: slowSummary as any },
+    });
+    const created = await summaryApp.inject({
+      method: "POST",
+      url: "/meetings",
+      payload: { title: "Standup" },
+    });
+    const meeting = created.json() as CreateMeetingResponse;
+    await summaryApp.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/end?t=${meeting.panelToken}`,
+    });
+    const recap = await summaryApp.inject({
+      method: "GET",
+      url: `/meetings/${meeting.id}/recap?t=${meeting.panelToken}`,
+    });
+    expect(recap.body).toContain("Final summary of the call");
+    await summaryApp.close();
   });
 });
