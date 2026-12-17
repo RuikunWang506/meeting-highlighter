@@ -425,10 +425,37 @@ Run on the dev Mac (macOS 26.6, Apple Silicon) with the current `main`.
     account-free option: each registered, but its `trycloudflare.com` name never resolved (NXDOMAIN,
     also over DNS-over-HTTPS, for 3+ minutes). Not adopted; Share stays on ngrok.
 
+## Security review and fixes (17 Dec 2026)
+
+An independent review (a separate agent reading the code at bb37e71, without the build history) found
+one high, three medium and eight low issues. All confirmed ones are fixed, each with tests (176 in all):
+
+- **High (H1):** any web page in the owner's browser could act as the owner, because the share link's
+  token was also the owner's. Now the owner key travels only in a header (and the owner's own
+  WebSocket), the owner's link keeps it in the URL fragment, share links carry a separate guest key that
+  changes on every Share, requests and WebSockets from other websites are refused, owner POSTs must be
+  JSON, and no page can be framed.
+- **Medium:** flag limits are per open panel with a meeting-wide guest budget and a queue cap (M1);
+  WebSocket messages are capped in size and rate, guest panels per meeting are capped, presence is
+  batched (M2); Send to GitHub previews the exact post, warns on public repos, makes the meeting lines
+  opt-in, and meeting text is defused in posts, the recap and the prompt (M3).
+- **Low:** tokens redacted from logs and kept out of Referers (L1); the guest key rotates (L2); deleted
+  transcripts are overwritten and old latency samples pruned (L3); parallel AI calls reserve their
+  worst-case cost against the cap (L4); desktop opens only web links and denies window permissions
+  (L5); owner detection needs the key (L6); guests don't see capture errors (L7); the tunnel uses the
+  server's own port (L8); the 1000-line cap works (I1); the recap is sandboxed (I5); CI actions are
+  pinned to commits without stored credentials (I6).
+- Not changed: Electron fuses and the hardened runtime come with signing and notarizing (still to do).
+
+Checked live after the fixes, in the built app: owner panel, reload, flag, end, recap; a guest through
+the real ngrok tunnel could watch and flag but had no owner controls, and was cut off when sharing
+stopped. The old `?t=` link and a request from another origin were refused, and the owner key was not in
+the server log.
+
 ## Still pending for the owner
 
 1. A real meeting with other people, to check the mic path with a live voice and the panel latency.
 2. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
-3. For a wider release: an Apple Developer account for signing and notarizing, an app icon, and a
-   GitHub release with the app. All paid or public, so yours.
+3. For a wider release: an Apple Developer account for signing and notarizing (then also Electron
+   fuses and the hardened runtime), and a GitHub release with the app. Paid or public, so yours.

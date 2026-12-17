@@ -56,8 +56,16 @@ assumptions it made.
 - Nothing in the meeting shows that it is being transcribed. When capture starts, the panel offers
   a message to paste into the meeting chat so everyone knows. Check the recording-consent rules
   where you and the other participants are.
-- A share link carries a random secret. Treat it like a meeting password. It stops working when you
-  stop sharing or end the meeting.
+- A share link carries a random guest secret, new each time you share. Treat it like a meeting
+  password. It stops working when you stop sharing or end the meeting. Guests can watch and flag;
+  they can't control capture, share, end the meeting or send to GitHub, and they don't see capture
+  errors from your computer.
+- Your own control of the meeting uses a separate key that never appears in a link or the server
+  log. Web pages on other sites can't use the panel's server, even in the same browser.
+- Shared meetings pass through ngrok, so ngrok can see the panel's traffic while you share.
+- Anything said in a meeting (or typed by a guest) reaches the AI as meeting text, not as
+  instructions, and images, embedded HTML and @-mentions are defused before anything is posted
+  to GitHub or written to the recap. Still read AI drafts before you use them.
 
 ## Requirements
 
@@ -154,8 +162,9 @@ test repo first.
 Set `GITHUB_TOKEN` (a fine-grained token limited to one repo, with Issues, Contents and Pull
 requests read/write) and `GITHUB_REPO=owner/name`. A finished Do draft then shows **Send to
 GitHub**: pick "as an issue" or "as a draft pull request" (the draft is committed as a Markdown file
-on a new branch), then confirm. Nothing is sent without that confirmation, and each draft is sent
-at most once.
+on a new branch). The panel then shows exactly what will be posted, and warns if the repo is
+public. The flagged lines and note (what people said) are left out unless you tick the box.
+Nothing is sent until you press Send, and each draft is sent at most once.
 
 ---
 
