@@ -12,20 +12,21 @@ into the panel for everyone in the meeting within a few seconds.
 - **Transcribed on your Mac** with Apple's on-device speech recognition. Audio never leaves the
   computer and is never saved.
 - **Only what you flag goes to the AI**, never the whole transcript.
-- **Share** (experimental) a link so the other participants can follow the transcript and flag
-  too, with nothing to install.
+- **Share** a link so the other participants can follow the transcript and flag too, with nothing
+  to install.
 - **Do drafts** (a spec, an email, a ticket, code) can be copied or downloaded, or (experimental)
   sent to GitHub as an issue or a draft pull request once you approve them.
 - **Recap** at the end: every flag with its lines, answer or draft, and status, as Markdown.
 
 > **Status: early.** Tested end to end on macOS 26 (Apple Silicon) on 17 Dec 2026: live capture
 > from the Mac's audio (speech to server in 0.7 s median), real Claude answers (first text in
-> 0.7 s) and drafts, and the recap. Not yet tried in a long real meeting with several people.
+> 0.7 s) and drafts, the recap, and Share through ngrok to a guest's browser. Not yet tried in a
+> long real meeting with several people.
 > Expect rough edges and please report them.
 >
-> **Experimental:** **Share** (tested only with a fake tunnel so far), the Attendee, Vexa, Zoom RTMS
-> and Recall.ai sources, web search, and Send to GitHub are built from each service's documentation
-> and tested only against fakes, never against the real services. They may not work yet.
+> **Experimental:** the Attendee, Vexa, Zoom RTMS and Recall.ai sources, web search, and Send to
+> GitHub are built from each service's documentation and tested only against fakes, never against
+> the real services. They may not work yet.
 
 ## How it works
 
@@ -111,6 +112,7 @@ are filtered out, but not all.
 - **Share** gives you a link for the other participants. They can watch and flag; only you can
   start or stop capture, share, or end the meeting. Share works in the desktop app and in the
   production build (`pnpm build && pnpm start`, panel on http://localhost:3000), not in `pnpm dev`.
+  On ngrok's free plan, guests first see ngrok's warning page once and click **Visit Site**.
 - **End meeting** stops capture, closes the link and writes the recap.
 - Limits per meeting: 10 flags per person per minute, 3 AI calls at once, and a spend cap
   (default $5) counted from token usage. Once it's reached, new flags are refused.

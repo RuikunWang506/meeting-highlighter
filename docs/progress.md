@@ -408,18 +408,27 @@ Run on the dev Mac (macOS 26.6, Apple Silicon) with the current `main`.
     designed. A person talking into the mic is still untested.
   - Latency, speech to server: median **705 ms**, p90 1063 ms (44 words).
   - macOS didn't prompt: Meeting Highlighter already had its microphone and audio permissions.
-- **Share (M4): not tested.** ngrok has no authtoken on the dev Mac (no account yet). Cloudflare quick
-  tunnels (`cloudflared tunnel --url`, no account) were tried three times as an alternative: each tunnel
-  registered, but its `trycloudflare.com` name never resolved (NXDOMAIN, also over DNS-over-HTTPS, for
-  3+ minutes) and it was unreachable from outside. Not adopted. Share stays on ngrok and is marked
-  experimental in the README.
+- **Share (M4)** in the packaged desktop app, with the owner's ngrok account (free plan):
+  - Turning Share on returned an `ngrok-free.dev` link. Through it, from outside: the panel page loads;
+    every owner route (`capture/start`, `end`, `POST /meetings`, `DELETE share`, `latency`) gives 403;
+    a wrong token gives 404.
+  - A guest WebSocket through the tunnel gets `isOwner: false`, the transcript, and can flag; the
+    answer streams back.
+  - In a real browser (the Claude desktop app's browser, going out through ngrok's public address):
+    ngrok's one-time warning page, then the panel marked "Guest", "Receiving lines", no capture,
+    Share or End buttons; pressing A created a flag and its answer streamed in.
+  - Stop sharing: the guest's connection closed (4403) and the panel said "The host stopped sharing
+    this meeting"; the link then gave 404. With no meeting shared, the app stopped ngrok.
+  - A cloud browser behind an HTTP proxy loaded the page but its WebSocket never reached the app: that
+    proxy's limit, not the app's (the same link worked from a normal browser).
+  - Cloudflare quick tunnels (`cloudflared tunnel --url`, no account) were also tried three times as an
+    account-free option: each registered, but its `trycloudflare.com` name never resolved (NXDOMAIN,
+    also over DNS-over-HTTPS, for 3+ minutes). Not adopted; Share stays on ngrok.
 
 ## Still pending for the owner
 
-1. A real Share test: create a free ngrok account, run `ngrok config add-authtoken <token>` once,
-   then Share from the desktop app and open the link on a phone (not on wifi).
-2. A real meeting with other people, to check the mic path with a live voice and the panel latency.
-3. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
+1. A real meeting with other people, to check the mic path with a live voice and the panel latency.
+2. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
-4. For a wider release: an Apple Developer account for signing and notarizing, an app icon, and a
+3. For a wider release: an Apple Developer account for signing and notarizing, an app icon, and a
    GitHub release with the app. All paid or public, so yours.
