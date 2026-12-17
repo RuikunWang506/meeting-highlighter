@@ -102,12 +102,13 @@ export async function startServer(
     settings.NODE_ENV === "production"
       ? new Tunnel({
           command: settings.NGROK_BIN,
-          port: Number(new URL(panelUrl(settings)).port) || 80,
+          // The port this server listens on (PANEL_URL may name another address).
+          port: settings.PORT,
           log: (message) => log(message),
         })
       : undefined;
   // No tunnel survives a restart, so no meeting is shared after one.
-  await db.update(meetings).set({ shareUrl: null });
+  await db.update(meetings).set({ shareUrl: null, guestToken: null });
 
   const app = await buildApp({
     checkDb: async () => {
@@ -150,6 +151,7 @@ export async function startServer(
     const count = await deleteOldMeetings(db, {
       days: settings.TRANSCRIPT_RETENTION_DAYS,
       recordingsDir: settings.RECORDINGS_DIR,
+      latencyFile: join(dirname(settings.DATABASE_PATH), "latency.jsonl"),
     });
     if (count > 0) {
       log(`Deleted ${count} meeting(s) older than ${settings.TRANSCRIPT_RETENTION_DAYS} days`);

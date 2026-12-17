@@ -69,7 +69,12 @@ export class AiRefusalError extends Error {
 
 // Per task: how much the model may write (thinking included) and how hard it
 // should think. Answers should be quick, drafts thorough.
-const MAX_TOKENS: Record<AiTask, number> = { answer: 4096, do: 16_000, summary: 2048 };
+export const MAX_TOKENS: Record<AiTask, number> = { answer: 4096, do: 16_000, summary: 2048 };
+
+/** A generous token count for text (about 3 characters a token), for worst-case cost. */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 3);
+}
 const EFFORT: Record<AiTask, "low" | "high"> = { answer: "low", do: "high", summary: "low" };
 
 /** At most this many web searches per flag (AI_WEB_SEARCH). */

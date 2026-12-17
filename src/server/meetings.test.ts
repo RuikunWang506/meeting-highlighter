@@ -988,3 +988,51 @@ describe("limits on guests (security review M1, M2)", () => {
     expect(await closed).toBe(1009);
   });
 });
+
+describe("smaller fixes from the security review", () => {
+  it("refuses more than 1000 lines at once (I1)", async () => {
+    const meeting = await createMeeting();
+    const response = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/lines`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: Array.from({ length: 1001 }, (_, i) => ({ ...finalLine, sourceKey: `k${i}` })),
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("shows guests whether capture runs, but not its details (L7)", async () => {
+    const meeting = await createMeeting();
+    const shared = await app.inject({
+      method: "POST",
+      url: `/meetings/${meeting.id}/share`,
+      headers: { "x-owner-token": meeting.panelToken },
+      payload: {},
+    });
+    const guestToken = new URL(shared.json().shareUrl).searchParams.get("g") ?? "";
+    const owner = await connect(`/m/${meeting.id}/ws?o=${meeting.panelToken}`);
+    const guest = await connect(`/m/${meeting.id}/ws?g=${guestToken}`, { guest: true });
+    await eventually(() => expect(guest.messages[0]?.type).toBe("snapshot"));
+    const hub = meetingOptions.hub;
+    hub.setCaptureStatus(meeting.id, {
+      state: "failed",
+      message: "Can't run /Users/someone/mh-capture",
+      fix: "Open System Settings",
+    });
+    hub.broadcast(meeting.id, { type: "error", message: "Mic warning at /Users/someone" });
+    await eventually(() =>
+      expect(owner.messages).toContainEqual(
+        expect.objectContaining({ type: "error", message: "Mic warning at /Users/someone" }),
+      ),
+    );
+    await eventually(() =>
+      expect(guest.messages).toContainEqual({
+        type: "capture_status",
+        status: { state: "failed" },
+      }),
+    );
+    expect(JSON.stringify(guest.messages)).not.toContain("/Users/someone");
+    owner.socket.terminate();
+    guest.socket.terminate();
+  });
+});

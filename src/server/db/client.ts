@@ -25,6 +25,8 @@ export async function openDb(path: string, options: { migrationsFolder?: string 
   if (path !== ":memory:") await client.execute("PRAGMA journal_mode = WAL");
   await client.execute("PRAGMA busy_timeout = 5000");
   await client.execute("PRAGMA foreign_keys = ON");
+  // Deleted transcripts are overwritten in the file, not just marked free.
+  await client.execute("PRAGMA secure_delete = ON");
 
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: options.migrationsFolder ?? MIGRATIONS_FOLDER });

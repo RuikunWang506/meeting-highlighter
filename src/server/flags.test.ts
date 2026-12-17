@@ -232,18 +232,63 @@ describe("FlagService", () => {
   });
 
   it("refuses new flags once the spend cap is reached", async () => {
-    const m = await meeting({ spendCapCents: 1 });
+    const m = await meeting({ spendCapCents: 1, spendCents: 1 });
     await say(m.id, "others-1", "Hello.", 0);
-    // Make the fake model expensive: any flag costs more than 1 cent.
-    const flagService = service({
-      prices: { fake: { input: 100_000, cached_input: 0, output: 100_000 } },
-    });
-    expect((await flagService.create(m.id, answerLast30, "ana")).ok).toBe(true);
-    await flagService.idle();
+    const flagService = service();
     expect(await flagService.create(m.id, answerLast30, "ana")).toMatchObject({
       ok: false,
       message: expect.stringContaining("spend cap of $0.01"),
     });
+  });
+
+  it("doesn't start a call that could go past the cap with the ones already running", async () => {
+    const m = await meeting({ spendCapCents: 0.6 });
+    await say(m.id, "others-1", "Hello.", 0);
+    // An answer may write 4096 tokens: at $1 per million output tokens, about 0.41 cents.
+    const release: (() => void)[] = [];
+    const slowAi: AiClient = {
+      async stream() {
+        await new Promise<void>((resolve) => release.push(resolve));
+        return {
+          text: "ok",
+          model: "fake",
+          usage: { inputTokens: 0, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        };
+      },
+    };
+    const flagService = service({
+      ai: slowAi,
+      prices: { fake: { input: 0, cached_input: 0, output: 1 } },
+    });
+    await flagService.create(m.id, answerLast30, "ana");
+    await flagService.create(m.id, answerLast30, "ben");
+    while (release.length < 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    for (const done of release) done();
+    await flagService.idle();
+    const statuses = (await flagService.list(m.id)).map((f) => f.status).sort();
+    expect(statuses).toEqual(["done", "failed"]);
+    const failed = (await flagService.list(m.id)).find((f) => f.status === "failed");
+    expect(failed?.error).toContain("past its AI spend cap");
+  });
+
+  it("counts an estimate of a failed call's cost", async () => {
+    const m = await meeting();
+    await say(m.id, "others-1", "Hello.", 0);
+    const failing: AiClient = {
+      async stream(_request, onText) {
+        onText("partial answer that was already written");
+        throw new Error("connection reset");
+      },
+    };
+    const flagService = service({
+      ai: failing,
+      prices: { fake: { input: 1_000, cached_input: 0, output: 1_000 } },
+    });
+    await flagService.create(m.id, answerLast30, "ana");
+    await flagService.idle();
+    const [row] = await db.select().from(meetings);
+    expect(row?.spendCents).toBeGreaterThan(0);
   });
 
   it("runs at most 3 AI calls at once per meeting", async () => {

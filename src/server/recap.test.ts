@@ -99,4 +99,16 @@ describe("deleteOldMeetings", () => {
     expect(existsSync(recordingPath(dir, meeting.id))).toBe(false);
     expect(existsSync(recapPath(dir, meeting.id))).toBe(false);
   });
+
+  it("drops old latency samples, which name meetings (security review L3)", async () => {
+    const { db } = await openDb(":memory:");
+    const dir = mkdtempSync(join(tmpdir(), "retention-"));
+    const file = join(dir, "latency.jsonl");
+    const nowMs = new Date("2027-01-10T00:00:00Z").getTime();
+    const old = { meetingId: "old", atMs: nowMs - 40 * 86_400_000 };
+    const recent = { meetingId: "new", atMs: nowMs - 86_400_000 };
+    writeFileSync(file, `${JSON.stringify(old)}\n${JSON.stringify(recent)}\nnot json\n`);
+    await deleteOldMeetings(db, { days: 30, latencyFile: file, nowMs });
+    expect(readFileSync(file, "utf8")).toBe(`${JSON.stringify(recent)}\n`);
+  });
 });

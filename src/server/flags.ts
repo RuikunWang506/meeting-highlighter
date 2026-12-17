@@ -21,6 +21,8 @@ import {
   costCents,
   DEFAULT_PRICES,
   describeAiError,
+  estimateTokens,
+  MAX_TOKENS,
   type ModelPrice,
 } from "./ai.js";
 import type { Db } from "./db/client.js";
@@ -124,6 +126,8 @@ export class FlagService {
     string,
     { meetingId: string; untilMs: number; runNow: () => void }
   >();
+  /** Worst-case cost of the AI calls running now, per meeting, so parallel calls can't pass the cap. */
+  private readonly reservedCents = new Map<string, number>();
   /** Work in progress, so tests and shutdown can wait for it. */
   private readonly pending = new Set<Promise<void>>();
 
@@ -545,6 +549,37 @@ export class FlagService {
 
     const { user, flaggedIds } = await this.buildPrompt(queued, meeting);
     const model = queued.model ?? this.options.models.answer;
+    const inputTokens = estimateTokens(SYSTEM_PROMPT + (meeting.projectContext ?? "") + user);
+
+    // Reserve the most this call could cost, so calls running side by side can't
+    // together go past the cap.
+    const worstCents = costCents(
+      {
+        inputTokens,
+        outputTokens: MAX_TOKENS[queued.kind],
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      model,
+      this.prices,
+    );
+    const reserved = this.reservedCents.get(meeting.id) ?? 0;
+    if (meeting.spendCents + reserved + worstCents > meeting.spendCapCents) {
+      broadcast(
+        await this.update(flagId, {
+          status: "failed",
+          error: `Running this flag could take the meeting past its AI spend cap of $${(meeting.spendCapCents / 100).toFixed(2)}, so it was not run.`,
+        }),
+      );
+      return;
+    }
+    this.reservedCents.set(meeting.id, reserved + worstCents);
+    const release = () => {
+      const left = (this.reservedCents.get(meeting.id) ?? 0) - worstCents;
+      if (left > 1e-9) this.reservedCents.set(meeting.id, left);
+      else this.reservedCents.delete(meeting.id);
+    };
+
     broadcast(await this.update(flagId, { status: "running", utteranceIds: flaggedIds }));
 
     let text = "";
@@ -588,18 +623,7 @@ export class FlagService {
       this.streaming.delete(flagId);
       broadcast(done);
 
-      // Add the cost to the meeting in one statement, so parallel flags can't overwrite each other.
-      const [updatedMeeting] = await this.db
-        .update(meetings)
-        .set({ spendCents: sql`${meetings.spendCents} + ${cost}` })
-        .where(eq(meetings.id, meeting.id))
-        .returning();
-      if (updatedMeeting) {
-        this.options.hub.broadcast(meeting.id, {
-          type: "meeting",
-          meeting: toMeetingView(updatedMeeting),
-        });
-      }
+      await this.addSpend(meeting.id, cost);
 
       if (queued.kind === "answer" && firstTokenMs !== null) {
         this.options.latency?.add(meeting.id, "answer", flagId, [firstTokenMs]);
@@ -612,6 +636,21 @@ export class FlagService {
       this.streaming.delete(flagId);
       const message = describeAiError(error);
       this.log(`Flag ${flagId} (${queued.kind}) failed: ${message}`);
+      // A call that fails after it started may still be billed: count an estimate
+      // (the prompt, plus the text that arrived), so the cap stays honest.
+      const estimate =
+        text.length > 0
+          ? costCents(
+              {
+                inputTokens,
+                outputTokens: estimateTokens(text),
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+              model,
+              this.prices,
+            )
+          : 0;
       // Keep any text that arrived before the failure.
       broadcast(
         await this.update(flagId, {
@@ -619,8 +658,27 @@ export class FlagService {
           error: message,
           result: text || null,
           latencyFirstTokenMs: firstTokenMs,
+          costCents: estimate,
         }),
       );
+      if (estimate > 0) await this.addSpend(meeting.id, estimate);
+    } finally {
+      release();
+    }
+  }
+
+  /** Adds to the meeting's spend in one statement (parallel flags can't overwrite each other) and tells the panels. */
+  private async addSpend(meetingId: string, cents: number) {
+    const [updatedMeeting] = await this.db
+      .update(meetings)
+      .set({ spendCents: sql`${meetings.spendCents} + ${cents}` })
+      .where(eq(meetings.id, meetingId))
+      .returning();
+    if (updatedMeeting) {
+      this.options.hub.broadcast(meetingId, {
+        type: "meeting",
+        meeting: toMeetingView(updatedMeeting),
+      });
     }
   }
 }

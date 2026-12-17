@@ -38,6 +38,19 @@ export function toUtteranceView(utterance: Utterance, wordEndsSec?: number[]): U
   };
 }
 
+/**
+ * What a guest gets of a message: capture problems and warnings name local
+ * paths, settings and permissions on the owner's computer, so guests only see
+ * whether capture is running. Null: not sent to guests.
+ */
+function guestView(message: ServerMessage): ServerMessage | null {
+  if (message.type === "error") return null;
+  if (message.type === "capture_status") {
+    return { type: "capture_status", status: { state: message.status.state } };
+  }
+  return message;
+}
+
 /** What the hub knows about one open panel. */
 type Panel = {
   id: string;
@@ -136,7 +149,11 @@ export class MeetingHub {
   }
 
   broadcast(meetingId: string, message: ServerMessage) {
-    for (const socket of this.sockets.get(meetingId)?.keys() ?? []) this.send(socket, message);
+    const forGuests = guestView(message);
+    for (const [socket, panel] of this.sockets.get(meetingId) ?? []) {
+      const toSend = panel.isOwner ? message : forGuests;
+      if (toSend) this.send(socket, toSend);
+    }
   }
 
   captureStatus(meetingId: string): CaptureStatus {

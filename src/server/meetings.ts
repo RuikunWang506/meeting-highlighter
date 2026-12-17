@@ -151,7 +151,11 @@ const githubBodySchema = z.object({
   preview: z.boolean().default(false),
 });
 
-const linesBodySchema = z.union([z.unknown(), z.array(z.unknown()).max(1000)]);
+// One line, or up to 1000 in an array (each line is checked by ingest).
+const linesBodySchema = z.union([
+  z.array(z.unknown()).max(1000),
+  z.record(z.string(), z.unknown()),
+]);
 
 export async function registerMeetingRoutes(app: FastifyInstance, options: MeetingRoutesOptions) {
   const { db, ingest, hub, capture, latency, flags } = options;
@@ -383,7 +387,11 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
     const meeting = await authorize(request, reply, { ownerOnly: true });
     if (!meeting) return;
     if (meeting.status === "ended") return reply.code(409).send({ error: "The meeting has ended" });
-    const body = linesBodySchema.parse(request.body);
+    const parsedBody = linesBodySchema.safeParse(request.body);
+    if (!parsedBody.success) {
+      return reply.code(400).send({ error: "Send one line, or an array of at most 1000 lines" });
+    }
+    const body = parsedBody.data;
     const lines = Array.isArray(body) ? body : [body];
     if (meeting.status === "created") await setStatus(meeting, "live");
     const results = [];
@@ -542,7 +550,10 @@ export async function registerMeetingRoutes(app: FastifyInstance, options: Meeti
       type: "snapshot",
       meeting: toMeetingView(meeting),
       utterances: stored.map((utterance) => toUtteranceView(utterance)),
-      capture: hub.captureStatus(meeting.id),
+      // Guests see whether capture runs, not its details (local paths, permissions).
+      capture: isOwner
+        ? hub.captureStatus(meeting.id)
+        : { state: hub.captureStatus(meeting.id).state },
       isOwner,
       flags: await flags.list(meeting.id),
       presence: hub.presence(meeting.id),
