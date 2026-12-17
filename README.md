@@ -12,18 +12,20 @@ into the panel for everyone in the meeting within a few seconds.
 - **Transcribed on your Mac** with Apple's on-device speech recognition. Audio never leaves the
   computer and is never saved.
 - **Only what you flag goes to the AI**, never the whole transcript.
-- **Share** a link so the other participants can follow the transcript and flag too, with nothing
-  to install.
+- **Share** (experimental) a link so the other participants can follow the transcript and flag
+  too, with nothing to install.
 - **Do drafts** (a spec, an email, a ticket, code) can be copied or downloaded, or (experimental)
   sent to GitHub as an issue or a draft pull request once you approve them.
 - **Recap** at the end: every flag with its lines, answer or draft, and status, as Markdown.
 
-> **Status: early.** Everything works end to end in tests and with simulated audio and AI. Testing
-> in real meetings has just started. Expect rough edges and please report them.
+> **Status: early.** Tested end to end on macOS 26 (Apple Silicon) on 17 Dec 2026: live capture
+> from the Mac's audio (speech to server in 0.7 s median), real Claude answers (first text in
+> 0.7 s) and drafts, and the recap. Not yet tried in a long real meeting with several people.
+> Expect rough edges and please report them.
 >
-> **Experimental:** the Attendee, Vexa, Zoom RTMS and Recall.ai sources, web search, and Send to
-> GitHub are built from each service's documentation and tested only against fakes, never against
-> the real services. They may not work yet.
+> **Experimental:** **Share** (tested only with a fake tunnel so far), the Attendee, Vexa, Zoom RTMS
+> and Recall.ai sources, web search, and Send to GitHub are built from each service's documentation
+> and tested only against fakes, never against the real services. They may not work yet.
 
 ## How it works
 

@@ -387,14 +387,39 @@ ahead.
   the draft came back at once.
 - `pnpm check` passes: 133 Vitest tests.
 
+## Real-world tests (17 Dec 2026)
+
+Run on the dev Mac (macOS 26.6, Apple Silicon) with the current `main`.
+
+- **Real Claude (M3, M4).** Test server with its own database, the sample standup replayed, one Answer
+  and one Do flag sent over the WebSocket like a panel would:
+  - Answer on `claude-sonnet-5-5`: first text after **677 ms** (target under 3 s), done in 3.6 s, 0.5¢.
+    It answered the note, said what the transcript couldn't tell it, and didn't invent numbers.
+  - Do on `claude-opus-5-5` (with Send now): first text after 1.7 s, done in 11 s, 2.4¢. A complete
+    GitHub issue with open values marked TBD.
+  - Running summary updated at the end (0.02¢); the recap file has the summary, both flags and the
+    cost ($0.03 in all). `GET /recap` right after `/end` can still show "No summary yet", because the
+    meeting finishes in the background; the file written a moment later is complete.
+  - Prompt caching: 0 cached tokens, as expected: the cached prefix is below Anthropic's minimum.
+- **Live capture (M2) in the packaged desktop app**, rebuilt from `main`. Speech played through the
+  speakers with `afplay`; no headphones:
+  - System audio ("Others"): 4 of 4 sentences, correct speaker; "webhooks" heard as "wet hooks".
+  - Mic ("Me"): picked up the speakers (3 partial lines); the echo filter dropped them as echoes, as
+    designed. A person talking into the mic is still untested.
+  - Latency, speech to server: median **705 ms**, p90 1063 ms (44 words).
+  - macOS didn't prompt: Meeting Highlighter already had its microphone and audio permissions.
+- **Share (M4): not tested.** ngrok has no authtoken on the dev Mac (no account yet). Cloudflare quick
+  tunnels (`cloudflared tunnel --url`, no account) were tried three times as an alternative: each tunnel
+  registered, but its `trycloudflare.com` name never resolved (NXDOMAIN, also over DNS-over-HTTPS, for
+  3+ minutes) and it was unreachable from outside. Not adopted. Share stays on ngrok and is marked
+  experimental in the README.
+
 ## Still pending for the owner
 
-1. Live capture test in a real call (M2). Also worth trying once from the desktop app: there, the
-   permissions are asked for "Meeting Highlighter" instead of Terminal.
-2. A real Claude call once the key has credit (M3); optionally with `AI_WEB_SEARCH=true`.
-3. A real Share test with your ngrok account (M4), in the desktop app or `pnpm build && pnpm start`
-   (Share is off in `pnpm dev`).
-4. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
+1. A real Share test: create a free ngrok account, run `ngrok config add-authtoken <token>` once,
+   then Share from the desktop app and open the link on a phone (not on wifi).
+2. A real meeting with other people, to check the mic path with a live voice and the panel latency.
+3. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
-5. For a public release: an Apple Developer account for signing and notarizing, an app icon, making the
-   repo public and publishing a release. All public or paid, so yours.
+4. For a wider release: an Apple Developer account for signing and notarizing, an app icon, and a
+   GitHub release with the app. All paid or public, so yours.
