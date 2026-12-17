@@ -142,3 +142,26 @@ describe("ingest", () => {
     expect(await db.select().from(utterances)).toEqual([]);
   });
 });
+
+describe("ingest: project vocabulary", () => {
+  it("joins split-up project terms in stored and announced lines, and records the original", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mh-vocab-"));
+    const ingest = createIngest(db, { recordingsDir: dir });
+    await db
+      .update(meetings)
+      .set({ projectContext: "Billing sends webhooks." })
+      .where(eq(meetings.id, meetingId));
+    const events: IngestEvent[] = [];
+    ingest.onEvent((e) => events.push(e));
+
+    const result = await ingest.ingest(meetingId, line({ text: "Did the wet hooks fail?" }));
+
+    expect(result.result).toBe("stored");
+    const [row] = await db.select().from(utterances).where(eq(utterances.meetingId, meetingId));
+    expect(row?.text).toBe("Did the webhooks fail?");
+    expect(events[0]?.type === "utterance" && events[0].line.text).toBe("Did the webhooks fail?");
+    expect(readFileSync(recordingPath(dir, meetingId), "utf8")).toContain(
+      "Did the wet hooks fail?",
+    );
+  });
+});

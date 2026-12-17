@@ -3,12 +3,15 @@
 //   2. write it to recordings/<meeting id>.jsonl (so the meeting can be replayed),
 //   3. store final lines, once each (dedupe on the meeting + sourceKey),
 //   4. tell listeners (src/server/live.ts sends these to the meeting's panels).
+// Between 2 and 3, split-up terms from the meeting's project context are joined
+// back (src/server/vocabulary.ts). The recording keeps the text as it came in.
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { type TranscriptLine, transcriptLineSchema } from "../shared/transcript.js";
 import type { Db } from "./db/client.js";
 import { meetings, type Utterance, utterances } from "./db/schema.js";
+import { correctTerms, type Term, termsFromContext } from "./vocabulary.js";
 
 /** What happened to one line. */
 export type IngestResult =
@@ -38,6 +41,19 @@ export function recordingPath(dir: string, meetingId: string): string {
 export function createIngest(db: Db, options: IngestOptions = {}) {
   const listeners = new Set<(event: IngestEvent) => void>();
   const logError = options.logError ?? ((message, error) => console.error(message, error));
+
+  // Terms per project context, so they're worked out once, not for every line.
+  const termCache = new Map<string, Term[]>();
+  function termsFor(context: string | null): Term[] {
+    if (!context) return [];
+    let terms = termCache.get(context);
+    if (!terms) {
+      terms = termsFromContext(context);
+      if (termCache.size > 100) termCache.clear();
+      termCache.set(context, terms);
+    }
+    return terms;
+  }
 
   function emit(event: IngestEvent) {
     for (const listener of listeners) listener(event);
@@ -72,15 +88,17 @@ export function createIngest(db: Db, options: IngestOptions = {}) {
         const issue = parsed.error.issues[0];
         return { result: "invalid", reason: `${issue?.path.join(".")}: ${issue?.message}` };
       }
-      const line = parsed.data;
+      const incoming = parsed.data;
 
       const [meeting] = await db
-        .select({ id: meetings.id })
+        .select({ id: meetings.id, projectContext: meetings.projectContext })
         .from(meetings)
         .where(eq(meetings.id, meetingId));
       if (!meeting) return { result: "invalid", reason: "unknown meeting" };
 
-      await record(meetingId, line);
+      await record(meetingId, incoming);
+      const text = correctTerms(incoming.text, termsFor(meeting.projectContext));
+      const line = text === incoming.text ? incoming : { ...incoming, text };
 
       if (!line.isFinal) {
         emit({ type: "utterance_partial", meetingId, line });
