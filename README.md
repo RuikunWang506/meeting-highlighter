@@ -78,17 +78,28 @@ assumptions it made.
 
 ## Install
 
-### Desktop app (build it yourself for now)
+### Desktop app (download)
+
+Download the `.dmg` from the [latest release](https://github.com/RuikunWang506/meeting-highlighter/releases/latest)
+(Apple silicon, macOS 26+), open it and drag **Meeting Highlighter** to Applications.
+
+These are test builds: they aren't signed with an Apple Developer ID or notarized yet, so macOS
+blocks the app the first time. Open it once, click **Done**, then go to **System Settings › Privacy &
+Security** and click **Open Anyway** (once). The release notes have the details, and a Terminal
+alternative.
+
+### Desktop app (build it yourself)
 
 ```sh
 pnpm install
-pnpm desktop:package
+pnpm desktop:package   # dist/app/mac-arm64/Meeting Highlighter.app
+pnpm desktop:dmg       # or the installer: dist/app/Meeting-Highlighter-<version>-arm64.dmg
 ```
 
-This builds `dist/app/mac-arm64/Meeting Highlighter.app` (Apple Silicon). It isn't signed with a
-Developer ID or notarized yet, so it runs on the Mac that built it; a copy on another Mac is blocked
-by macOS until a signed release exists. On first start it creates
-its settings file and uses the `fake` provider. Choose **Meeting Highlighter › Open Settings
+Pushing a version tag (`git tag v0.1.0 && git push origin v0.1.0`, matching `version` in
+`package.json`) makes GitHub Actions build the `.dmg` and publish it as a release.
+
+On first start the app creates its settings file and uses the `fake` provider. Choose **Meeting Highlighter › Open Settings
 File**, set your provider and key, then **Meeting Highlighter › Restart**.
 
 The first time you start capture, macOS asks for **Microphone** and **System Audio Recording**

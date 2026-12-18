@@ -2,7 +2,7 @@
   "name": "meeting-highlighter",
   "productName": "Meeting Highlighter",
   "description": "Flag moments in a live meeting transcript and get AI answers and drafts during the call.",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
     "desktop:bundle": "esbuild src/desktop/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/desktop/main.mjs --log-level=warning",
     "desktop": "pnpm desktop:setup && pnpm build && pnpm desktop:bundle && electron .",
     "desktop:package": "pnpm desktop:setup && pnpm capture:build && pnpm build && pnpm desktop:bundle && electron-builder --mac dir --arm64",
+    "desktop:dmg": "pnpm desktop:setup && pnpm capture:build && pnpm build && pnpm desktop:bundle && electron-builder --mac dmg --arm64 --publish never",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
@@ -95,6 +96,10 @@
         "NSSpeechRecognitionUsageDescription": "Meeting Highlighter uses Apple's on-device speech recognition to turn meeting audio into text."
       },
       "icon": "build/icon.icns"
+    },
+    "dmg": {
+      "artifactName": "Meeting-Highlighter-${version}-arm64.${ext}",
+      "title": "Meeting Highlighter ${version}"
     }
   }
 }

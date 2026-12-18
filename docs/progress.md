@@ -458,4 +458,5 @@ the server log.
 2. Optional, with accounts: a real Attendee or Vexa bot (`pnpm bot …`), a real "Send to GitHub" with a
    fine-grained token on a test repo.
 3. For a wider release: an Apple Developer account for signing and notarizing (then also Electron
-   fuses and the hardened runtime), and a GitHub release with the app. Paid or public, so yours.
+   fuses and the hardened runtime). Unsigned test releases (.dmg) are published from version tags
+   since v0.1.0 (18 Dec 2026).
